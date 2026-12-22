@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["laravel", "api", "documentation", "cargo", "cli"]
+categories = ["development-tools::cargo-plugins", "command-line-utilities"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

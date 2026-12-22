@@ -14,7 +14,7 @@ Testimony records the real requests and responses your [Laravel Rust](https://la
 
 See [the demo page](https://bleonahalimi.github.io/testimony/), built from this repo's demo app.
 
-Testimony needs Laravel Rust 0.4 and Rust 1.99 or later.
+Testimony works with Laravel Rust 0.4 and 0.5, and needs Rust 1.99 or later.
 
 ## Get your docs
 

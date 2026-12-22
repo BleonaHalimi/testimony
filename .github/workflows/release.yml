@@ -1,14 +1,25 @@
-# Publishes the three crates to crates.io when a tag such as v0.1.0 is pushed.
+# Publishes the three crates to crates.io when a version tag such as v0.1.0 is pushed.
 #
-# A crates.io release can't be taken back, so this runs the tests and packs the crates first,
-# and refuses a tag that doesn't match the workspace version. It needs a `CARGO_REGISTRY_TOKEN`
-# secret in the `crates-io` environment; give that environment required reviewers to approve
-# each release by hand.
+# A crates.io release can't be taken back, so before publishing this checks that the tag is a
+# version, that all three crates have that version, that the tagged commit is on main, that
+# the tests pass and that every crate packs and builds against the others' packages.
+#
+# To try all of that without publishing, start this workflow by hand from the Actions tab: a
+# manual run ends with `cargo publish --dry-run` and never touches crates.io.
+#
+# Publishing needs a `CARGO_REGISTRY_TOKEN` secret in the `crates-io` environment. Give that
+# environment required reviewers, so each release waits for a maintainer to approve it, and
+# limit who can push `v*` tags with a tag ruleset.
+#
+# `cargo publish --workspace` publishes testimony first, then the two crates that depend on it,
+# and stops at the first failure. A crate already published stays published. To finish after
+# a failure, fix the cause and publish the rest by hand with `cargo publish -p <crate>`.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,22 +28,47 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The tag matches every crate's version
+        if: github.event_name == 'push'
+        run: |
+          status=0
+          for crate in testimony laravel-testimony cargo-testimony; do
+            version="$(cargo metadata --no-deps --format-version 1 \
+              | jq -r --arg crate "$crate" '.packages[] | select(.name == $crate) | .version')"
+            if [[ "${GITHUB_REF_NAME}" != "v${version}" ]]; then
+              echo "The tag is ${GITHUB_REF_NAME}, but $crate is version ${version}." >&2
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: The tagged commit is on main
+        if: github.event_name == 'push'
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "The tag points at a commit that isn't on main." >&2
+            exit 1
+          fi
+      - run: cargo test --workspace
+      - run: cargo package --workspace
+      - run: cargo publish --workspace --dry-run
+
   publish:
+    name: Publish
+    needs: verify
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: crates-io
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: The tag matches the version
-        run: |
-          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "testimony") | .version')"
-          if [[ "${GITHUB_REF_NAME}" != "v${version}" ]]; then
-            echo "The tag is ${GITHUB_REF_NAME}, but the crates are version ${version}." >&2
-            exit 1
-          fi
-      - run: cargo test --workspace
-      - run: cargo package --workspace
-      # In dependency order: testimony, then the two crates that use it.
       - run: cargo publish --workspace
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

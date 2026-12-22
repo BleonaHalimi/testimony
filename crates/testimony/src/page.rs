@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 use crate::examples::{Endpoint, Examples};
+use crate::openapi;
 use crate::recording::Recording;
 use crate::redact::HIDDEN;
 use crate::samples;
@@ -53,9 +54,14 @@ pub fn render(examples: &Examples, options: &PageOptions) -> String {
         );
         for endpoint in endpoints {
             let id = endpoint_id(endpoint);
+            let untested = if endpoint.examples.is_empty() {
+                " class=\"untested\""
+            } else {
+                ""
+            };
             let _ = write!(
                 nav,
-                "<li><a href=\"#{id}\"><span class=\"method {}\">{}</span> {}</a></li>",
+                "<li{untested}><a href=\"#{id}\"><span class=\"method {}\">{}</span> {}</a></li>",
                 method_class(&endpoint.method),
                 escape(&endpoint.method),
                 escape(&title(endpoint))
@@ -67,10 +73,24 @@ pub fn render(examples: &Examples, options: &PageOptions) -> String {
     }
 
     let count = examples.endpoints.len();
-    let summary = if count == 1 {
-        "1 endpoint".to_owned()
-    } else {
-        format!("{count} endpoints")
+    let untested = examples
+        .endpoints
+        .iter()
+        .filter(|endpoint| endpoint.examples.is_empty())
+        .count();
+    let summary = match (count, untested) {
+        (1, 0) => "One endpoint, shown with a request and response recorded from the test suite."
+            .to_owned(),
+        (_, 0) => format!(
+            "{count} endpoints, each shown with a request and response recorded from the test suite."
+        ),
+        (_, 1) => format!(
+            "{count} endpoints. All but one are shown with a request and response recorded from the test suite."
+        ),
+        _ => format!(
+            "{count} endpoints. {} are shown with a request and response recorded from the test suite; {untested} have no example yet.",
+            count - untested
+        ),
     };
     let empty = if count == 0 {
         "<p class=\"empty\">No examples yet. Run your tests with <code>TESTIMONY_RECORD=1 cargo test</code>, then build this page again.</p>"
@@ -93,7 +113,7 @@ pub fn render(examples: &Examples, options: &PageOptions) -> String {
 <aside class="sidebar">
 <header class="masthead">
 <h1>{title}</h1>
-<p>{summary}, each shown with a request and response recorded from the test suite.</p>
+<p>{summary}</p>
 </header>
 <details class="menu" open>
 <summary>Endpoints</summary>
@@ -118,12 +138,16 @@ pub fn render(examples: &Examples, options: &PageOptions) -> String {
 fn groups(examples: &Examples) -> Vec<(String, Vec<&Endpoint>)> {
     let mut groups: Vec<(String, Vec<&Endpoint>)> = Vec::new();
     let mut endpoints: Vec<&Endpoint> = examples.endpoints.iter().collect();
-    endpoints.sort_by(|a, b| {
-        group_name(&a.uri)
-            .cmp(&group_name(&b.uri))
-            .then(a.uri.len().cmp(&b.uri.len()))
-            .then(a.uri.cmp(&b.uri))
-            .then(method_rank(&a.method).cmp(&method_rank(&b.method)))
+    // Compared with parameters written as `{}`, so a route from an OpenAPI document that calls
+    // `{author}` `{id}` sorts beside the recorded one.
+    endpoints.sort_by_cached_key(|endpoint| {
+        let (_, shape) = openapi::route_key(&endpoint.method, &endpoint.uri);
+        (
+            group_name(&endpoint.uri),
+            shape.len(),
+            shape,
+            method_rank(&endpoint.method),
+        )
     });
     for endpoint in endpoints {
         let name = group_name(&endpoint.uri);
@@ -158,7 +182,11 @@ fn method_rank(method: &str) -> usize {
 /// `books::destroy` and `destroy_book` are both `Delete book`, and `books::index` is
 /// `List books`.
 fn title(endpoint: &Endpoint) -> String {
-    let name = endpoint.handler.rsplit("::").next().unwrap_or_default();
+    if let Some(summary) = &endpoint.summary {
+        return summary.clone();
+    }
+    let name = snake_case(endpoint.handler.rsplit("::").next().unwrap_or_default());
+    let name = name.as_str();
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         return format!("{} {}", endpoint.method, endpoint.uri);
     }
@@ -186,6 +214,22 @@ fn title(endpoint: &Endpoint) -> String {
         }
         None => sentence(&name.replace('_', " ")),
     }
+}
+
+/// `showBook` as `show_book`, so an OpenAPI operation ID reads like a handler name.
+fn snake_case(name: &str) -> String {
+    let mut snake = String::new();
+    for character in name.chars() {
+        if character.is_ascii_uppercase() {
+            if !snake.is_empty() && !snake.ends_with('_') {
+                snake.push('_');
+            }
+            snake.push(character.to_ascii_lowercase());
+        } else {
+            snake.push(character);
+        }
+    }
+    snake
 }
 
 fn sentence(text: &str) -> String {
@@ -231,6 +275,21 @@ fn endpoint_section(endpoint: &Endpoint, id: &str, options: &PageOptions) -> Str
         escape(&endpoint.method),
         route_pattern(&endpoint.uri),
     );
+    if let Some(description) = &endpoint.description {
+        for paragraph in description
+            .split("\n\n")
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            let _ = write!(html, "<p class=\"description\">{}</p>", escape(paragraph));
+        }
+    }
+    if endpoint.examples.is_empty() {
+        html.push_str(
+            "<p class=\"no-example\">No example yet. No test called this endpoint while recording. \
+             Add one, then run <code>TESTIMONY_RECORD=1 cargo test</code> again.</p>",
+        );
+    }
 
     if endpoint.examples.len() > 1 {
         let _ = write!(
@@ -561,6 +620,7 @@ code, pre { font-family: var(--mono); font-size: 0.875rem; }
 .menu a.group { font-weight: 600; margin-top: 1rem; padding-left: 0; }
 .menu li:first-child > a.group { margin-top: 0; }
 .menu .method { min-width: 3.4rem; }
+.menu .untested a { color: var(--muted); }
 
 main { padding: 3rem clamp(1.25rem, 5vw, 4rem) 4rem; max-width: 56rem; }
 .group > h2 { font: 600 2rem/1.15 var(--serif); margin: 0 0 1.5rem; letter-spacing: -0.015em; }
@@ -630,6 +690,10 @@ pre { margin: 0; padding: 0.9rem 1rem; background: var(--code); border-radius: 6
 
 footer { margin-top: 4rem; padding-top: 1.25rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.85rem; }
 .empty { font-size: 1.1rem; }
+.description { margin: -0.25rem 0 1.25rem; max-width: 65ch; }
+.no-example { margin: 0; padding: 1rem 1.25rem; border: 1px dashed #b4bcc8; border-radius: 8px;
+  background: var(--panel); color: var(--muted); }
+.no-example code { white-space: nowrap; }
 
 @media (max-width: 900px) {
   .layout { display: block; }
@@ -755,6 +819,8 @@ mod tests {
             method: "GET".to_owned(),
             uri: uri.to_owned(),
             handler: handler.to_owned(),
+            summary: None,
+            description: None,
             examples: vec![],
         };
         for (handler, uri, title) in [
@@ -772,9 +838,35 @@ mod tests {
                 "Reset password",
             ),
             ("{{closure}}", "/api/ping", "GET /api/ping"),
+            ("showBook", "/api/books/{id}", "Show book"),
+            ("listAuthors", "/api/authors", "List authors"),
         ] {
             assert_eq!(super::title(&endpoint(handler, uri)), title, "{handler}");
         }
+
+        let mut summarised = endpoint("app::books::show", "/api/books/{book}");
+        summarised.summary = Some("Get one book".to_owned());
+        assert_eq!(super::title(&summarised), "Get one book");
+    }
+
+    #[test]
+    fn untested_endpoints_say_no_example_yet() {
+        let examples = Examples {
+            endpoints: vec![Endpoint {
+                method: "GET".to_owned(),
+                uri: "/api/authors".to_owned(),
+                handler: "listAuthors".to_owned(),
+                summary: None,
+                description: Some("Every author, newest first.\n\nPaged by 20.".to_owned()),
+                examples: vec![],
+            }],
+        };
+        let page = render(&examples, &PageOptions::default());
+        assert!(page.contains("No example yet."));
+        assert!(page.contains("<li class=\"untested\">"));
+        assert!(page.contains("<p class=\"description\">Paged by 20.</p>"));
+        assert!(page.contains("List authors"));
+        assert!(!page.contains("No examples yet. Run your tests"));
     }
 
     #[test]

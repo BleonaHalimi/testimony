@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::normalize;
+use crate::openapi::{self, Spec};
 use crate::recording::Recording;
 
 /// The examples for every recorded endpoint, in a stable order.
@@ -23,7 +24,12 @@ pub struct Endpoint {
     /// The route pattern, such as `/api/users/{user}`.
     pub uri: String,
     pub handler: String,
-    /// Ordered by status code.
+    /// From an OpenAPI document, when one was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Ordered by status code. Empty for an endpoint only the OpenAPI document knows.
     pub examples: Vec<Recording>,
 }
 
@@ -89,11 +95,47 @@ impl Examples {
                     method,
                     uri,
                     handler,
+                    summary: None,
+                    description: None,
                     examples,
                 }
             })
             .collect();
         Self { endpoints }
+    }
+
+    /// Add what an OpenAPI document says. A recorded endpoint takes the summary and description
+    /// of its operation; an operation no test called is added with no examples, so the docs can
+    /// say it has none yet. Parameter names don't need to match: `{id}` is `{book}`.
+    #[must_use]
+    pub fn with_spec(mut self, spec: &Spec) -> Self {
+        for operation in &spec.operations {
+            let key = openapi::route_key(&operation.method, &operation.path);
+            let recorded = self
+                .endpoints
+                .iter_mut()
+                .find(|endpoint| openapi::route_key(&endpoint.method, &endpoint.uri) == key);
+            match recorded {
+                Some(endpoint) => {
+                    endpoint.summary = endpoint.summary.take().or(operation.summary.clone());
+                    endpoint.description = endpoint
+                        .description
+                        .take()
+                        .or(operation.description.clone());
+                }
+                None => self.endpoints.push(Endpoint {
+                    method: operation.method.clone(),
+                    uri: operation.path.clone(),
+                    handler: operation.operation_id.clone().unwrap_or_default(),
+                    summary: operation.summary.clone(),
+                    description: operation.description.clone(),
+                    examples: Vec::new(),
+                }),
+            }
+        }
+        self.endpoints
+            .sort_by(|a, b| (&a.uri, &a.method).cmp(&(&b.uri, &b.method)));
+        self
     }
 
     /// The examples as pretty JSON, ending with a newline.

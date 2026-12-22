@@ -1,4 +1,5 @@
-//! Records the demo's 10 endpoints and builds the docs page from them, at
+//! Records the demo's 10 endpoints and builds the docs page from them and the demo's
+//! `openapi.json`, which lists two more endpoints no test calls. The page is written to
 //! `crates/laravel-testimony/target/docs/index.html`.
 
 mod common;
@@ -6,10 +7,10 @@ mod common;
 use common::recording_to;
 use laravel::testing::prelude::*;
 use serde_json::json;
-use testimony::{Examples, PageOptions};
+use testimony::{Examples, PageOptions, Spec};
 
 #[laravel::test]
-async fn builds_the_docs_page_for_ten_endpoints() {
+async fn builds_the_docs_page_for_ten_endpoints_and_two_untested_ones() {
     let directory = tempfile::tempdir().unwrap();
     let app = recording_to(directory.path());
 
@@ -53,6 +54,23 @@ async fn builds_the_docs_page_for_ten_endpoints() {
     let examples = Examples::load(directory.path()).unwrap();
     assert_eq!(examples.endpoints.len(), 10);
 
+    let spec =
+        Spec::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/openapi.json"))
+            .unwrap();
+    let examples = examples.with_spec(&spec);
+    assert_eq!(
+        examples.endpoints.len(),
+        12,
+        "the spec's `{{id}}` routes should match the recorded `{{book}}` and `{{author}}` ones"
+    );
+    let untested: Vec<String> = examples
+        .endpoints
+        .iter()
+        .filter(|endpoint| endpoint.examples.is_empty())
+        .map(|endpoint| format!("{} {}", endpoint.method, endpoint.uri))
+        .collect();
+    assert_eq!(untested, ["GET /api/authors", "DELETE /api/authors/{id}"]);
+
     let page = testimony::render(
         &examples,
         &PageOptions {
@@ -69,12 +87,18 @@ async fn builds_the_docs_page_for_ten_endpoints() {
         "curl -X POST &#39;https://bookshelf.test/api/books&#39;",
         "Http::withToken(&#39;YOUR_TOKEN&#39;)",
         "/api/reset-password/{token}",
+        "Sign in",
+        "Trades an email and password",
+        "List authors",
+        "Delete author",
+        "12 endpoints. 10 are shown",
     ] {
         assert!(
             page.contains(expected),
             "the page should contain {expected}"
         );
     }
+    assert_eq!(page.matches("No example yet.").count(), 2);
     for secret in ["correct horse", "plain-text-token", "a1b2c3d4", "SECRET"] {
         assert!(!page.contains(secret), "{secret} reached the page");
     }

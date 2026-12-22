@@ -68,15 +68,14 @@ impl Middleware for RecordTestimony {
         let query = request.uri().query().map(str::to_owned);
         let headers = header_pairs(request.headers());
 
-        // Reading the body here makes a JSON request with an invalid body fail with `400`
-        // even on a route that doesn't read it. That only happens while recording.
+        // The raw bytes are read, not the input, so the recorder never rejects a body: an
+        // invalid or oversized one reaches the handler, which answers as it would unrecorded.
+        // Input that middleware before this one already read comes along in the parts.
         let mut body = None;
         if is_json(request.headers()) {
-            request.load_input().await?;
-            let (parts, loaded) = request.into_http().into_parts();
-            let bytes = to_bytes(loaded, usize::MAX).await?;
+            let (parts, raw) = request.into_http().into_parts();
+            let bytes = to_bytes(raw, usize::MAX).await?;
             body = serde_json::from_slice(&bytes).ok();
-            // The loaded input travels in the parts, so the handler doesn't read the body again.
             request = Request::from_http(http::Request::from_parts(parts, Body::from(bytes)));
         }
 

@@ -190,3 +190,145 @@ fn builds_with_an_openapi_document() {
         "{output}"
     );
 }
+
+#[test]
+fn a_missing_page_fails_the_check() {
+    let project = tempfile::tempdir().unwrap();
+    let project = project.path();
+    record(&recordings(project), json!({ "id": 7 }));
+    assert_eq!(cargo_testimony(project, &["build"]).0, 0);
+    std::fs::remove_file(project.join("docs/api/index.html")).unwrap();
+
+    let (code, output) = cargo_testimony(project, &["check"]);
+    assert_eq!(code, 1);
+    assert!(output.contains("index.html is missing"), "{output}");
+}
+
+#[test]
+fn a_broken_snapshot_says_how_to_fix_it() {
+    let project = tempfile::tempdir().unwrap();
+    let project = project.path();
+    record(&recordings(project), json!({ "id": 7 }));
+    std::fs::create_dir_all(project.join("docs/api")).unwrap();
+    std::fs::write(project.join("docs/api/testimony.json"), "{ \"title\": ").unwrap();
+
+    let (code, output) = cargo_testimony(project, &["check"]);
+    assert_eq!(code, 2);
+    assert!(
+        output.contains("isn't a Testimony docs file") && output.contains("cargo testimony build"),
+        "{output}"
+    );
+}
+
+#[test]
+fn the_title_and_base_url_are_kept_and_checked() {
+    let project = tempfile::tempdir().unwrap();
+    let project = project.path();
+    record(&recordings(project), json!({ "id": 7 }));
+    let (code, _) = cargo_testimony(
+        project,
+        &[
+            "build",
+            "--title",
+            "Shelf",
+            "--base-url",
+            "https://shelf.test",
+        ],
+    );
+    assert_eq!(code, 0);
+    let page = std::fs::read_to_string(project.join("docs/api/index.html")).unwrap();
+    assert!(
+        page.contains("https://shelf.test/api/books/1"),
+        "the samples use the base URL"
+    );
+
+    // Checking with another title or address fails until the docs are built with it.
+    let (code, output) = cargo_testimony(project, &["check", "--title", "Other"]);
+    assert_eq!(code, 1);
+    assert!(output.contains("the title is now \"Other\""), "{output}");
+    let (code, output) = cargo_testimony(project, &["check", "--base-url", "https://x.test"]);
+    assert_eq!(code, 1);
+    assert!(
+        output.contains("the base URL is now https://x.test"),
+        "{output}"
+    );
+    assert_eq!(cargo_testimony(project, &["check"]).0, 0);
+}
+
+#[test]
+fn every_change_is_listed() {
+    let project = tempfile::tempdir().unwrap();
+    let project = project.path();
+    record(
+        &recordings(project),
+        json!({ "id": 7, "title": "Dune", "year": 1965 }),
+    );
+    assert_eq!(cargo_testimony(project, &["build"]).0, 0);
+
+    std::fs::remove_dir_all(project.join("target/testimony")).unwrap();
+    record(
+        &recordings(project),
+        json!({ "id": 7, "name": "Dune", "pages": 412 }),
+    );
+    let (code, output) = cargo_testimony(project, &["check"]);
+    assert_eq!(code, 1);
+    assert!(output.contains("`title` was renamed to `name`"), "{output}");
+    assert!(output.contains("`year` is gone"), "{output}");
+    assert!(output.contains("a new field `pages`"), "{output}");
+}
+
+#[test]
+fn errors_name_the_problem_without_showing_the_recording() {
+    let project = tempfile::tempdir().unwrap();
+    let project = project.path();
+    let directory = recordings(project);
+    std::fs::write(
+        directory.join("broken.json"),
+        r#"{"method": "POST", "request": {"body": {"password": "CANARY-SECRET""#,
+    )
+    .unwrap();
+    let (code, output) = cargo_testimony(project, &["build"]);
+    assert_eq!(code, 2);
+    assert!(
+        output.contains("broken.json isn't a Testimony recording"),
+        "{output}"
+    );
+    assert!(!output.contains("CANARY"), "{output}");
+
+    let (code, output) = cargo_testimony(project, &["build", "--recordings", "nowhere"]);
+    assert_eq!(code, 2);
+    assert!(
+        output.contains("there are no recordings in nowhere"),
+        "{output}"
+    );
+
+    std::fs::remove_file(directory.join("broken.json")).unwrap();
+    record(&directory, json!({ "id": 7 }));
+    std::fs::write(project.join("openapi.yaml"), "openapi: 3.1.0\npaths: {}\n").unwrap();
+    let (code, output) = cargo_testimony(project, &["build", "--openapi", "openapi.yaml"]);
+    assert_eq!(code, 2);
+    assert!(
+        output.contains("openapi.yaml isn't an OpenAPI document"),
+        "{output}"
+    );
+    assert!(output.contains("YAML"), "{output}");
+
+    let (code, output) = cargo_testimony(project, &["build", "--title"]);
+    assert_eq!(code, 2);
+    assert!(output.contains("--title needs a value"), "{output}");
+    let (code, output) = cargo_testimony(project, &["build", "check"]);
+    assert_eq!(code, 2);
+    assert!(output.contains("there's no command check"), "{output}");
+}
+
+#[test]
+fn an_output_folder_that_cant_be_written() {
+    let project = tempfile::tempdir().unwrap();
+    let project = project.path();
+    record(&recordings(project), json!({ "id": 7 }));
+    // A file where the folder should be can't be written on any system.
+    std::fs::write(project.join("docs"), "a file").unwrap();
+    let (code, output) = cargo_testimony(project, &["build"]);
+    assert_eq!(code, 2);
+    assert!(output.contains("can't write docs/api"), "{output}");
+}

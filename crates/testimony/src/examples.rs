@@ -62,15 +62,22 @@ impl Examples {
     /// Make each recording stable, and keep one example per endpoint and status code.
     ///
     /// The same test suite can run in any order, so the example kept is chosen by content, not
-    /// by when it was recorded: the stable recording that is first when written as JSON.
+    /// by when it was recorded: the stable recording that is first when written as JSON with
+    /// its strings left out, and then, between those, when written in full.
+    ///
+    /// Leaving the strings out first means a value the app makes up at random, such as a slug
+    /// or an order number, changes only its own field between runs. Compared in full, it would
+    /// decide which of two examples is kept, and every other field would change with it.
     #[must_use]
     pub fn from_recordings(recordings: &[Recording]) -> Self {
-        let mut chosen: BTreeMap<(String, String), BTreeMap<u16, (String, Recording)>> =
+        type Key = (String, String);
+        let mut chosen: BTreeMap<(String, String), BTreeMap<u16, (Key, Recording)>> =
             BTreeMap::new();
 
         for recording in recordings {
             let stable = normalize::recording(&recording.without_secrets());
-            let key = serde_json::to_string(&stable).unwrap_or_default();
+            let full = serde_json::to_value(&stable).unwrap_or_default();
+            let key = (without_strings(&full).to_string(), full.to_string());
             let examples = chosen
                 .entry((stable.uri.clone(), stable.method.clone()))
                 .or_default();
@@ -144,6 +151,22 @@ impl Examples {
         let mut json = serde_json::to_string_pretty(self).unwrap_or_default();
         json.push('\n');
         json
+    }
+}
+
+/// The JSON with every string emptied, keeping its keys, numbers, booleans and shape.
+fn without_strings(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::String(_) => Value::String(String::new()),
+        Value::Array(items) => Value::Array(items.iter().map(without_strings).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(name, field)| (name.clone(), without_strings(field)))
+                .collect(),
+        ),
+        other => other.clone(),
     }
 }
 

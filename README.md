@@ -60,6 +60,7 @@ Commit `docs/api`. Then have CI record the tests and check the docs still match:
 
 ```yaml
 - run: cargo install cargo-testimony
+- run: rm -rf target/testimony
 - run: cargo test
   env:
     TESTIMONY_RECORD: "1"
@@ -76,11 +77,13 @@ The docs in docs/api are out of date. Since they were built:
 If the API changed on purpose, run `cargo testimony build` and commit docs/api.
 ```
 
-Recordings add up between runs. On your own machine, delete `target/testimony` before you record again, or an old response can hide a change. CI starts empty, so it doesn't need to.
+Recordings add up between runs: each test run adds files and never deletes any. Delete `target/testimony` before you record, or an old response can hide a change. That goes for CI too, because a cache of `target` can keep old recordings.
+
+Each recording is written under a temporary name and then renamed, so a test run that stops halfway leaves whole recordings only.
 
 ## Add the endpoints no test calls
 
-If another crate generates an OpenAPI 3 `openapi.json` for your app, pass it to both commands:
+If another crate generates an OpenAPI 3.0 or 3.1 `openapi.json` for your app, pass it to both commands:
 
 ```shell
 cargo testimony build --openapi openapi.json
@@ -88,6 +91,8 @@ cargo testimony check --openapi openapi.json
 ```
 
 Each recorded endpoint takes its summary and description from the document, and endpoints no test calls are shown with "No example yet". Routes match even when their parameters are named differently, such as `{id}` and `{book}`.
+
+Only JSON documents are read. Convert a YAML one to JSON first. Swagger 2.0 documents aren't read.
 
 ## Options
 
@@ -105,14 +110,15 @@ The recorder reads two environment variables: `TESTIMONY_RECORD`, which turns re
 
 Only JSON responses from routes in the `api` group, along with the request that produced them and the route pattern, such as `/api/books/{book}`. Empty responses, such as a `204 No Content`, are recorded too. Other content types and streamed responses pass through untouched.
 
-For each endpoint and status code, the page shows one example. When tests produce several, the one kept is chosen by its content, not by which test ran first, so the page is the same however the tests are ordered.
+Recording never changes what your app does. Your handlers get the same body bytes, your tests get the same responses, and a request with an invalid JSON body reaches your handler as it would without Testimony. Its body just isn't recorded.
+
+For each endpoint and status code, the page shows one example. When tests produce several, the one kept is chosen by its content, not by which test ran first, so the page is the same however the tests are ordered. Strings are compared last, so a random value such as an order number changes only its own field, not which example is shown.
 
 Not yet handled:
 
 - Multipart request bodies aren't recorded.
 - Numeric IDs are recognised by name (`id`, `*_id` and similar), UUIDs and ULIDs by their shape, and dates only in ISO 8601, so other volatile values can still change the docs between runs.
 - Values your app makes up at random, such as a slug with a random suffix or an order number from `laravel::str::random`, change the docs on every run. Give them fixed values in your tests.
-- While recording, a request with an invalid JSON body gets a `400` before reaching your handler.
 
 ## Crates
 

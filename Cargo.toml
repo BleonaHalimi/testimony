@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The apps scripts/compatibility/run.sh clones are their own workspaces.
+exclude = ["target/compatibility"]
 
 [workspace.package]
 version = "0.1.0"

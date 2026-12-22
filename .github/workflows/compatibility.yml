@@ -1,0 +1,79 @@
+# Tries Testimony on real Laravel Rust apps: see scripts/compatibility/run.sh.
+#
+# Each app is pinned to a commit, so a change upstream can't fail this for reasons that have
+# nothing to do with Testimony. The weekly run also tries each app's latest commit, in its own
+# job, which may fail without blocking anything: it's the early warning that an app, or a new
+# Laravel Rust it moved to, does something Testimony doesn't handle yet.
+name: Compatibility
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "scripts/compatibility/**"
+      - ".github/workflows/compatibility.yml"
+      - "Cargo.lock"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  pinned:
+    name: ${{ matrix.project }} (pinned)
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [rewind, ddd-boilerplate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            target/compatibility/${{ matrix.project }}
+      - run: scripts/compatibility/run.sh ${{ matrix.project }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.project }}-pinned
+          path: |
+            target/compatibility/${{ matrix.project }}.md
+            target/compatibility/${{ matrix.project }}-logs
+            target/compatibility/${{ matrix.project }}/target/testimony-docs
+
+  upstream:
+    name: ${{ matrix.project }} (latest commit)
+    if: github.event_name != 'pull_request'
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [rewind, ddd-boilerplate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            target/compatibility/${{ matrix.project }}
+      - run: scripts/compatibility/run.sh ${{ matrix.project }}
+        env:
+          UPSTREAM: "1"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.project }}-upstream
+          path: |
+            target/compatibility/${{ matrix.project }}.md
+            target/compatibility/${{ matrix.project }}-logs
+            target/compatibility/${{ matrix.project }}/target/testimony-docs

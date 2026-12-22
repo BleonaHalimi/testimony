@@ -10,6 +10,7 @@ use crate::recording::Recording;
 
 /// One difference between the old examples and the new.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Change {
     pub method: String,
     pub uri: String,
@@ -18,7 +19,9 @@ pub struct Change {
     pub kind: ChangeKind,
 }
 
+/// What changed. New kinds may be added in a minor release.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChangeKind {
     EndpointAdded,
     EndpointRemoved,
@@ -32,6 +35,8 @@ pub enum ChangeKind {
     HeaderAdded(Part, String),
     HeaderRemoved(Part, String),
     HeaderChanged(Part, String),
+    /// The example requested another path, such as `/api/books/dune` for `/api/books/emma`.
+    PathChanged,
     QueryChanged,
     /// The summary, description or handler.
     DetailsChanged,
@@ -100,6 +105,7 @@ impl fmt::Display for Change {
                     part.word()
                 )
             }
+            ChangeKind::PathChanged => f.write_str("the request path changed"),
             ChangeKind::QueryChanged => f.write_str("the query string changed"),
             ChangeKind::DetailsChanged => {
                 f.write_str("its summary, description or handler changed")
@@ -179,6 +185,9 @@ pub fn compare(old: &Examples, new: &Examples) -> Vec<Change> {
 
 fn example_changes(before: &Recording, after: &Recording) -> Vec<ChangeKind> {
     let mut changes = Vec::new();
+    if before.request.path != after.request.path {
+        changes.push(ChangeKind::PathChanged);
+    }
     if before.request.query != after.request.query {
         changes.push(ChangeKind::QueryChanged);
     }

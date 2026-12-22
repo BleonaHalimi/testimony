@@ -1,0 +1,38 @@
+# Publishes the three crates to crates.io when a tag such as v0.1.0 is pushed.
+#
+# A crates.io release can't be taken back, so this runs the tests and packs the crates first,
+# and refuses a tag that doesn't match the workspace version. It needs a `CARGO_REGISTRY_TOKEN`
+# secret in the `crates-io` environment; give that environment required reviewers to approve
+# each release by hand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: crates-io
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The tag matches the version
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "testimony") | .version')"
+          if [[ "${GITHUB_REF_NAME}" != "v${version}" ]]; then
+            echo "The tag is ${GITHUB_REF_NAME}, but the crates are version ${version}." >&2
+            exit 1
+          fi
+      - run: cargo test --workspace
+      - run: cargo package --workspace
+      # In dependency order: testimony, then the two crates that use it.
+      - run: cargo publish --workspace
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

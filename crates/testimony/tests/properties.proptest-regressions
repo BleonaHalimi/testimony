@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 58e3dbc46b4e70e798956f0ba526897bb394932b40e3b7b55ad587ddd092c2f4 # shrinks to recordings = [Recording { method: "GET", uri: "/api/{p0}", handler: "app::handler", request: RecordedRequest { path: "/api/0", query: None, headers: [], body: None }, response: RecordedResponse { status: 200, headers: [], body: Array [Number(9.854950944452551e-291)] } }]

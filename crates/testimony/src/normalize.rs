@@ -151,7 +151,7 @@ fn value(value: &mut Value, name: Option<&str>, ids: &mut Ids) {
             if let Some(integer) = number.as_u64() {
                 if is_id {
                     *number = Number::from(ids.number(integer));
-                } else if is_time {
+                } else if is_time && is_timestamp(integer) {
                     *number = Number::from(stable_timestamp(integer));
                 }
             }
@@ -163,6 +163,12 @@ fn value(value: &mut Value, name: Option<&str>, ids: &mut Ids) {
         }
         Value::Null | Value::Bool(_) => {}
     }
+}
+
+/// Whether a number is a Unix timestamp rather than a duration: `"expires": 3600` is the seconds
+/// left, which don't change between runs. Anything from September 2001 on is a timestamp.
+fn is_timestamp(number: u64) -> bool {
+    number >= 1_000_000_000
 }
 
 /// A stable timestamp in the same unit: seconds, or milliseconds for a 13-digit timestamp.
@@ -352,7 +358,7 @@ fn header_value(name: &str, value: &str) -> String {
     let is_reset = name.to_ascii_lowercase().ends_with("reset");
     match value.parse::<u64>() {
         // A Unix timestamp, not the seconds left: those are small and don't change between runs.
-        Ok(timestamp) if is_reset && timestamp >= 1_000_000_000 => {
+        Ok(timestamp) if is_reset && is_timestamp(timestamp) => {
             stable_timestamp(timestamp).to_string()
         }
         _ => value.to_owned(),
@@ -504,6 +510,7 @@ mod tests {
             "expires": 1_798_000_000,
             "updatedAt": 1_798_000_000_123_u64,
             "count": 1_798_000_000,
+            "token": { "expires": 3600, "time": 250 },
         });
         value(&mut body, None, &mut Ids::default());
         assert_eq!(
@@ -514,6 +521,8 @@ mod tests {
                 "expires": 1_767_268_800,
                 "updatedAt": 1_767_268_800_000_u64,
                 "count": 1_798_000_000,
+                // Durations aren't timestamps, and don't change between runs.
+                "token": { "expires": 3600, "time": 250 },
             })
         );
     }

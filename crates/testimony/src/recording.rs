@@ -62,6 +62,9 @@ impl Recording {
 
     /// Save to a new file in `directory`, with every secret hidden. Tests run in parallel, so
     /// recordings never share a file.
+    ///
+    /// The file is written under a temporary name and then renamed, so a test process that
+    /// stops halfway never leaves a half-written recording for `load` to trip on.
     pub fn save(&self, directory: &Path) -> io::Result<PathBuf> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -72,16 +75,23 @@ impl Recording {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
-        let path = directory.join(format!(
-            "{nanos}-{}-{}.json",
+        let name = format!(
+            "{nanos}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed),
-        ));
-        OpenOptions::new()
+        );
+        // Only `.json` files are loaded, so the temporary file is never read.
+        let partial = directory.join(format!("{name}.partial"));
+        let path = directory.join(format!("{name}.json"));
+        let written = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&path)?
-            .write_all(&json)?;
+            .open(&partial)
+            .and_then(|mut file| file.write_all(&json));
+        if let Err(error) = written.and_then(|()| fs::rename(&partial, &path)) {
+            let _ = fs::remove_file(&partial);
+            return Err(error);
+        }
         Ok(path)
     }
 }

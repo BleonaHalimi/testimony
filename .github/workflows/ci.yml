@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
@@ -16,15 +19,21 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          # Ubuntu runners have sh, node and php, so the code samples are checked by each.
+          - os: ubuntu-latest
+            syntax-check: "1"
     runs-on: ${{ matrix.os }}
+    env:
+      TESTIMONY_SYNTAX_CHECK: ${{ matrix.syntax-check }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets
-      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets --all-features
+      - run: cargo test --workspace --all-features
 
   format:
     name: Format
@@ -45,6 +54,34 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
 
+  docs:
+    name: API docs
+    runs-on: ubuntu-latest
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --workspace --no-deps
+
+  package:
+    name: Packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Packs each crate as crates.io would get it, and builds each package against the
+      # others' packages rather than the workspace, so a missing file or path dependency fails.
+      - run: cargo package --workspace
+      - name: List what each crate ships
+        run: |
+          for crate in testimony laravel-testimony cargo-testimony; do
+            echo "== $crate"
+            cargo package --list -p "$crate"
+          done
+
   docs-check:
     name: The README's steps
     runs-on: ubuntu-latest
@@ -54,6 +91,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Record the demo and build its docs
         run: |
+          rm -rf crates/laravel-testimony/target/testimony
           cargo test -p laravel-testimony --test recorder shows_a_book
           cargo run -p cargo-testimony -- testimony build --recordings crates/laravel-testimony/target/testimony --out target/demo-docs
         env:

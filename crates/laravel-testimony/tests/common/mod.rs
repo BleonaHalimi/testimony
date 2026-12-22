@@ -113,6 +113,35 @@ async fn store_author(Json(input): Json<Value>) -> Response {
     .with_header("location", format!("/api/authors/{id}"))
 }
 
+/// Answers with the exact bytes it was sent, as a JSON string, so a test can see whether the
+/// recorder changed the body on its way to the handler.
+async fn echo(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let body = request.into_http().into_body();
+    let bytes = laravel::axum::body::to_bytes(body, usize::MAX).await?;
+    Ok(Json(
+        json!({ "received": String::from_utf8_lossy(&bytes), "length": bytes.len() }),
+    ))
+}
+
+/// Ignores its body, as a route that takes no input does.
+async fn ping() -> Json<Value> {
+    Json(json!({ "pong": true }))
+}
+
+/// A redirect with a cookie, to check that both reach the client unchanged.
+async fn moved() -> Response {
+    Response::new((StatusCode::FOUND, Json(json!({ "moved": "/api/books" }))))
+        .with_header("location", "/api/books")
+        .with_header("set-cookie", "theme=dark; Path=/")
+}
+
+async fn broken() -> (StatusCode, Json<Value>) {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({ "message": "Server Error" })),
+    )
+}
+
 async fn plain() -> &'static str {
     "not JSON"
 }
@@ -142,6 +171,10 @@ pub fn demo() -> ApplicationBuilder {
                 route.post("/login", login);
                 route.post("/authors", store_author);
                 route.post("/reset-password/{token}", reset_password);
+                route.post("/echo", echo);
+                route.post("/ping", ping);
+                route.get("/moved", moved);
+                route.get("/broken", broken);
                 route.get("/plain", plain);
                 route.get("/streamed", streamed);
             });
@@ -155,6 +188,11 @@ pub fn recording_to(directory: &Path) -> Application {
             ("TESTIMONY_PATH", directory.to_str().unwrap()),
         ])
         .create()
+}
+
+/// The demo with recording off, for comparing what a client gets with and without it.
+pub fn not_recording() -> Application {
+    demo().with_envs([("TESTIMONY_RECORD", "false")]).create()
 }
 
 /// Every file saved in `directory`, as it is on disk.

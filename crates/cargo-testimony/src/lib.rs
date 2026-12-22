@@ -236,7 +236,9 @@ pub fn check(options: &Options) -> Outcome {
     if reasons.is_empty() && built.to_json() != now.to_json() {
         reasons.push(format!("{SNAPSHOT} differs from the recordings"));
     }
-    if reasons.is_empty() && page.as_deref().map(lf) != Some(now.page()) {
+    if page.is_none() {
+        reasons.push(format!("{} is missing", page_path.display()));
+    } else if reasons.is_empty() && page.as_deref().map(lf) != Some(now.page()) {
         reasons.push(format!(
             "{} doesn't match {SNAPSHOT}; it was edited by hand or built by another version of Testimony",
             page_path.display()

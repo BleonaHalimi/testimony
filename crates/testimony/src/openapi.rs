@@ -45,9 +45,24 @@ impl Spec {
     ///
     /// # Errors
     ///
-    /// Fails, with the reason, when the text isn't JSON or has no `paths` object.
+    /// Fails, with the reason, when the text isn't JSON, is a Swagger 2.0 document, or has no
+    /// `paths` object.
     pub fn from_json(text: &str) -> Result<Self, String> {
-        let document: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        let document: Value = serde_json::from_str(text).map_err(|error| {
+            let first = text.trim_start().chars().next();
+            if first.is_some_and(|first| first != '{' && first != '[') {
+                format!(
+                    "{error}. Only JSON documents are read; a YAML one needs converting to JSON first"
+                )
+            } else {
+                error.to_string()
+            }
+        })?;
+        if document.get("swagger").is_some() {
+            return Err(
+                "it's a Swagger 2.0 document, and only OpenAPI 3 documents are read".to_owned(),
+            );
+        }
         let paths = document
             .get("paths")
             .and_then(Value::as_object)

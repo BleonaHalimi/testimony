@@ -2,6 +2,8 @@
 
 Your tests already know your API. Let them testify.
 
+![Recording the tests, building the docs page, and the check failing after a field is renamed](assets/demo.gif)
+
 Testimony records the real requests and responses your [Laravel Rust](https://laravel.com/rust) app's tests make, and turns them into a docs page. Every example on the page is something your API actually returned, so the docs can't drift from the code: `cargo testimony check` fails CI when they do.
 
 - Endpoints are grouped by name, each with the success and error responses your tests saw.
@@ -9,6 +11,8 @@ Testimony records the real requests and responses your [Laravel Rust](https://la
 - Passwords, tokens, cookies and login headers are hidden before anything is saved.
 - IDs, UUIDs and dates are normalised, so the docs don't change between test runs.
 - Endpoints in an `openapi.json` that no test calls are listed as having no example yet.
+
+See [the demo page](https://bleonahalimi.github.io/testimony/), built from this repo's demo app.
 
 Testimony needs Laravel Rust 0.4 and Rust 1.99 or later.
 

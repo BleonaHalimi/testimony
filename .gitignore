@@ -1,1 +1,4 @@
 target/
+
+# Launch post drafts, kept out of the public repo until they are approved.
+launch/

@@ -1951,6 +1951,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "testimony",
 ]
 
 [[package]]
@@ -2853,6 +2854,15 @@ checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "testimony"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

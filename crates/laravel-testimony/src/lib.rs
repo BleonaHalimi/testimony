@@ -1,19 +1,20 @@
 //! Records a Laravel Rust app's real API traffic while its tests run.
 //!
-//! Recording is off unless `TESTIMONY_RECORD` is on. Nothing hides secrets in response bodies
-//! yet, so only record demo data.
+//! Recording is off unless `TESTIMONY_RECORD` is on. Passwords, tokens, cookies and other
+//! secrets are hidden before anything is saved: see [`redact`].
 
-mod recording;
+pub use testimony::redact;
 
 use std::path::PathBuf;
 
 use laravel::axum::body::{Body, HttpBody, to_bytes};
+use laravel::axum::http::{self, HeaderMap};
 use laravel::config::{Config, Env, Section};
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 use laravel::http::{Middleware, Next, Request, Response};
 
-pub use recording::Recording;
+pub use testimony::{RecordedRequest, RecordedResponse, Recording};
 
 /// Testimony's settings, read from the environment.
 #[derive(Debug, Clone, Section)]
@@ -45,58 +46,108 @@ impl ServiceProvider for TestimonyServiceProvider {
     }
 }
 
-/// Saves each JSON response, with the route that produced it.
+/// Saves each JSON response, the request that produced it, and its route.
 pub struct RecordTestimony {
     directory: PathBuf,
 }
 
 impl Middleware for RecordTestimony {
-    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        // The next middleware takes the request, so read the route first.
-        let route = request
+    async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
+        let Some((uri, handler)) = request
             .current_route()
-            .map(|route| (route.uri().to_owned(), route.handler().to_owned()));
+            .map(|route| (route.uri().to_owned(), route.handler().to_owned()))
+        else {
+            return Ok(next.run(request).await);
+        };
+
         let method = request.method().to_string();
+        // Route parameters are only known here, so secret ones are hidden now.
+        let path = redact::path(request.path(), &uri, |name| {
+            request.route(name).map(str::to_owned)
+        });
+        let query = request.uri().query().map(str::to_owned);
+        let headers = header_pairs(request.headers());
+
+        // Reading the body here makes a JSON request with an invalid body fail with `400`
+        // even on a route that doesn't read it. That only happens while recording.
+        let mut body = None;
+        if is_json(request.headers()) {
+            request.load_input().await?;
+            let (parts, loaded) = request.into_http().into_parts();
+            let bytes = to_bytes(loaded, usize::MAX).await?;
+            body = serde_json::from_slice(&bytes).ok();
+            // The loaded input travels in the parts, so the handler doesn't read the body again.
+            request = Request::from_http(http::Request::from_parts(parts, Body::from(bytes)));
+        }
 
         let response = next.run(request).await;
-
-        let Some((uri, handler)) = route else {
-            return Ok(response);
-        };
         if !is_recordable(&response) {
             return Ok(response);
         }
 
-        let (parts, body) = response.into_http().into_parts();
-        let bytes = to_bytes(body, usize::MAX).await?;
+        let (parts, response_body) = response.into_http().into_parts();
+        let bytes = to_bytes(response_body, usize::MAX).await?;
 
-        // A body that claims to be JSON but isn't is the app's business, so pass it on.
-        if let Ok(body) = serde_json::from_slice(&bytes) {
+        // An empty body, as a `204` has, is recorded as `null`. A body that claims to be JSON
+        // but isn't is the app's business, so it's passed on unrecorded.
+        let response_body = if bytes.is_empty() {
+            Ok(serde_json::Value::Null)
+        } else {
+            serde_json::from_slice(&bytes)
+        };
+        if let Ok(response_body) = response_body {
             Recording {
                 method,
                 uri,
                 handler,
-                status: parts.status.as_u16(),
-                body,
+                request: RecordedRequest {
+                    path,
+                    query,
+                    headers,
+                    body,
+                },
+                response: RecordedResponse {
+                    status: parts.status.as_u16(),
+                    headers: header_pairs(&parts.headers),
+                    body: response_body,
+                },
             }
             .save(&self.directory)?;
         }
 
-        Ok(Response::from_http(
-            laravel::axum::http::Response::from_parts(parts, Body::from(bytes)),
-        ))
+        Ok(Response::from_http(http::Response::from_parts(
+            parts,
+            Body::from(bytes),
+        )))
     }
 }
 
-/// Whether the response is JSON that is already in memory. Reading a stream could wait forever.
-fn is_recordable(response: &Response) -> bool {
-    let is_json = response
-        .headers()
+/// The headers as name and value pairs. A value that isn't text is hidden.
+fn header_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(name, value)| {
+            let value = value.to_str().unwrap_or(redact::HIDDEN);
+            (
+                name.as_str().to_owned(),
+                redact::header(name.as_str(), value),
+            )
+        })
+        .collect()
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
         .get("content-type")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
         .map(|value| value.trim().to_ascii_lowercase())
-        .is_some_and(|value| value == "application/json" || value.ends_with("+json"));
+        .is_some_and(|value| value == "application/json" || value.ends_with("+json"))
+}
 
-    is_json && response.body().size_hint().exact().is_some()
+/// Whether the response is JSON, or empty, and already in memory. Reading a stream could wait
+/// forever.
+fn is_recordable(response: &Response) -> bool {
+    let size = response.body().size_hint().exact();
+    size == Some(0) || (is_json(response.headers()) && size.is_some())
 }

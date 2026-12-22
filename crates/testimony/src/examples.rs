@@ -1,0 +1,133 @@
+//! Turns a directory of recordings into the examples the docs show.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::normalize;
+use crate::recording::Recording;
+
+/// The examples for every recorded endpoint, in a stable order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Examples {
+    pub endpoints: Vec<Endpoint>,
+}
+
+/// One route, with one example for each status code it answered with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Endpoint {
+    pub method: String,
+    /// The route pattern, such as `/api/users/{user}`.
+    pub uri: String,
+    pub handler: String,
+    /// Ordered by status code.
+    pub examples: Vec<Recording>,
+}
+
+impl Examples {
+    /// Load every recording in `directory`, make it stable, and keep one example per endpoint
+    /// and status code.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the directory can't be read, or a file in it isn't a recording.
+    pub fn load(directory: &Path) -> Result<Self, LoadError> {
+        let read = |error| LoadError::Io(directory.to_owned(), error);
+        let mut recordings = Vec::new();
+        for entry in std::fs::read_dir(directory).map_err(read)? {
+            let path = entry.map_err(read)?.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                let bytes =
+                    std::fs::read(&path).map_err(|error| LoadError::Io(path.clone(), error))?;
+                let recording = serde_json::from_slice(&bytes)
+                    .map_err(|error| LoadError::NotARecording(path, error))?;
+                recordings.push(recording);
+            }
+        }
+        Ok(Self::from_recordings(&recordings))
+    }
+
+    /// Make each recording stable, and keep one example per endpoint and status code.
+    ///
+    /// The same test suite can run in any order, so the example kept is chosen by content, not
+    /// by when it was recorded: the stable recording that is first when written as JSON.
+    #[must_use]
+    pub fn from_recordings(recordings: &[Recording]) -> Self {
+        let mut chosen: BTreeMap<(String, String), BTreeMap<u16, (String, Recording)>> =
+            BTreeMap::new();
+
+        for recording in recordings {
+            let stable = normalize::recording(&recording.without_secrets());
+            let key = serde_json::to_string(&stable).unwrap_or_default();
+            let examples = chosen
+                .entry((stable.uri.clone(), stable.method.clone()))
+                .or_default();
+            let keep = examples
+                .get(&stable.response.status)
+                .is_none_or(|(kept, _)| key < *kept);
+            if keep {
+                examples.insert(stable.response.status, (key, stable));
+            }
+        }
+
+        let endpoints = chosen
+            .into_iter()
+            .map(|((uri, method), examples)| {
+                let examples: Vec<Recording> = examples
+                    .into_values()
+                    .map(|(_, recording)| recording)
+                    .collect();
+                // Handlers are the same for a route; take the one of the first example.
+                let handler = examples[0].handler.clone();
+                Endpoint {
+                    method,
+                    uri,
+                    handler,
+                    examples,
+                }
+            })
+            .collect();
+        Self { endpoints }
+    }
+
+    /// The examples as pretty JSON, ending with a newline.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        let mut json = serde_json::to_string_pretty(self).unwrap_or_default();
+        json.push('\n');
+        json
+    }
+}
+
+/// Why recordings couldn't be loaded.
+#[derive(Debug)]
+pub enum LoadError {
+    Io(PathBuf, io::Error),
+    NotARecording(PathBuf, serde_json::Error),
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(path, error) => write!(f, "can't read {}: {error}", path.display()),
+            Self::NotARecording(path, error) => {
+                write!(f, "{} isn't a Testimony recording: {error}", path.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for LoadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(_, error) => Some(error),
+            Self::NotARecording(_, error) => Some(error),
+        }
+    }
+}

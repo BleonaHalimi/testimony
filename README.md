@@ -9,7 +9,7 @@ Testimony records the real requests and responses your [Laravel Rust](https://la
 - Endpoints are grouped by name, each with the success and error responses your tests saw.
 - Code samples come in curl, JavaScript and PHP.
 - Passwords, tokens, cookies and login headers are hidden before anything is saved.
-- IDs, UUIDs and dates are normalised, so the docs don't change between test runs.
+- IDs, UUIDs, ULIDs and dates are normalised, in bodies, paths, query strings and headers, so the docs don't change between test runs.
 - Endpoints in an `openapi.json` that no test calls are listed as having no example yet.
 
 See [the demo page](https://bleonahalimi.github.io/testimony/), built from this repo's demo app.
@@ -110,7 +110,8 @@ For each endpoint and status code, the page shows one example. When tests produc
 Not yet handled:
 
 - Multipart request bodies aren't recorded.
-- IDs are recognised by name (`id`, `*_id`, `uuid` and similar) and dates only in ISO 8601, so other volatile values can still change the docs between runs.
+- Numeric IDs are recognised by name (`id`, `*_id` and similar), UUIDs and ULIDs by their shape, and dates only in ISO 8601, so other volatile values can still change the docs between runs.
+- Values your app makes up at random, such as a slug with a random suffix or an order number from `laravel::str::random`, change the docs on every run. Give them fixed values in your tests.
 - While recording, a request with an invalid JSON body gets a `400` before reaching your handler.
 
 ## Crates

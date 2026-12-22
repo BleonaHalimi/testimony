@@ -17,8 +17,14 @@ use crate::recording::Recording;
 /// The stable date and time: noon on 1 January 2026, UTC.
 const DATE: &str = "2026-01-01";
 const TIME: &str = "12:00";
+/// Fractions of a second, whatever their length: microseconds, as Laravel Rust sends them.
+const FRACTION: &str = ".000000";
 /// The same moment as a Unix timestamp in seconds.
 const TIMESTAMP: u64 = 1_767_268_800;
+/// The same moment as the first 10 characters of a ULID: milliseconds in Crockford base32.
+const ULID_TIME: &str = "01KDWPVNG0";
+/// The 32 characters of Crockford base32, which ULIDs are written in.
+const CROCKFORD: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// Headers whose values change on every run. They tell a reader nothing about the API.
 const VOLATILE_HEADERS: [&str; 9] = [
@@ -40,6 +46,9 @@ pub fn recording(recording: &Recording) -> Recording {
     let mut ids = Ids::default();
 
     stable.request.path = path(&stable.request.path, &stable.uri, &mut ids);
+    if let Some(query) = &mut stable.request.query {
+        *query = self::query(query, &mut ids);
+    }
     if let Some(body) = &mut stable.request.body {
         value(body, None, &mut ids);
     }
@@ -49,11 +58,12 @@ pub fn recording(recording: &Recording) -> Recording {
     stable
 }
 
-/// The stable numbers and UUIDs given to the IDs of one recording.
+/// The stable numbers, UUIDs and ULIDs given to the IDs of one recording.
 #[derive(Default)]
 struct Ids {
     numbers: HashMap<u64, u64>,
     uuids: HashMap<String, String>,
+    ulids: HashMap<String, usize>,
 }
 
 impl Ids {
@@ -68,6 +78,29 @@ impl Ids {
             .entry(uuid.to_ascii_lowercase())
             .or_insert_with(|| format!("00000000-0000-4000-8000-{next:012}"))
             .clone()
+    }
+
+    /// A stable ULID, in the same case: Laravel Rust writes them in lowercase.
+    fn ulid(&mut self, ulid: &str) -> String {
+        let next = self.ulids.len() + 1;
+        let number = *self.ulids.entry(ulid.to_ascii_lowercase()).or_insert(next);
+        let stable = format!("{ULID_TIME}{number:016}");
+        if ulid.bytes().any(|byte| byte.is_ascii_lowercase()) {
+            stable.to_ascii_lowercase()
+        } else {
+            stable
+        }
+    }
+
+    /// The stable form of a UUID or ULID, wherever it appears, or `None` when the text is neither.
+    fn key(&mut self, text: &str) -> Option<String> {
+        if is_uuid(text) {
+            Some(self.uuid(text))
+        } else if is_ulid(text) {
+            Some(self.ulid(text))
+        } else {
+            None
+        }
     }
 }
 
@@ -143,8 +176,8 @@ fn stable_timestamp(timestamp: u64) -> u64 {
 
 /// The stable form of a string, or `None` when it's already stable.
 fn string(text: &str, is_id: bool, ids: &mut Ids) -> Option<String> {
-    if is_uuid(text) {
-        return Some(ids.uuid(text));
+    if let Some(key) = ids.key(text) {
+        return Some(key);
     }
     if let Some(date) = date(text) {
         return Some(date);
@@ -168,8 +201,23 @@ fn is_uuid(text: &str) -> bool {
         })
 }
 
+/// A ULID, such as `01kdwpvng0a1b2c3d4e5f6g7h8`: 26 characters of Crockford base32, in one
+/// case, starting with 0 to 7. One with no letter is more likely a long number, so it isn't one.
+fn is_ulid(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let one_case =
+        !(bytes.iter().any(u8::is_ascii_lowercase) && bytes.iter().any(u8::is_ascii_uppercase));
+    bytes.len() == 26
+        && one_case
+        && (b'0'..=b'7').contains(&bytes[0])
+        && bytes.iter().any(u8::is_ascii_alphabetic)
+        && bytes
+            .iter()
+            .all(|byte| CROCKFORD.contains(&byte.to_ascii_uppercase()))
+}
+
 /// The stable date for an ISO 8601 date or date and time, in the same format, or `None` when
-/// the text isn't one. `2026-12-22T09:41:07.123+02:00` becomes `2026-01-01T12:00:00.000+00:00`.
+/// the text isn't one. `2026-12-22T09:41:07.123+02:00` becomes `2026-01-01T12:00:00.000000+00:00`.
 fn date(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let digits = |from: usize, count: usize| {
@@ -209,8 +257,9 @@ fn date(text: &str) -> Option<String> {
             if fraction == 0 {
                 return None;
             }
-            stable.push('.');
-            stable.push_str(&"0".repeat(fraction));
+            // Serialisers often drop trailing zeros, so `.42591` and `.425910` are the same
+            // precision. The fraction gets one width, or the docs would change between runs.
+            stable.push_str(FRACTION);
             index += 1 + fraction;
         }
     }
@@ -244,8 +293,8 @@ fn path(path: &str, pattern: &str, ids: &mut Ids) -> String {
         .enumerate()
         .map(|(index, segment)| {
             let is_param = aligned && pattern[index].starts_with('{');
-            if is_uuid(segment) {
-                ids.uuid(segment)
+            if let Some(key) = ids.key(segment) {
+                key
             } else if is_param && is_number(segment) {
                 segment
                     .parse()
@@ -258,6 +307,26 @@ fn path(path: &str, pattern: &str, ids: &mut Ids) -> String {
         .join("/")
 }
 
+/// The query string with IDs and dates in its values made stable, as they are in a JSON body:
+/// `category_id=01mafh…&page=2` becomes `category_id=01kdwpvng0…01&page=2`.
+fn query(query: &str, ids: &mut Ids) -> String {
+    query
+        .split('&')
+        .map(|pair| {
+            let Some((name, value)) = pair.split_once('=') else {
+                return pair.to_owned();
+            };
+            // `tag_ids[]=7` names its IDs the way a JSON array does.
+            let is_id = is_id_name(name.trim_end_matches("[]"));
+            match string(value, is_id, ids) {
+                Some(stable) => format!("{name}={stable}"),
+                None => pair.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
 /// The headers without volatile ones, and with IDs in a `Location` made stable.
 fn headers(headers: &[(String, String)], ids: &mut Ids) -> Vec<(String, String)> {
     headers
@@ -267,19 +336,35 @@ fn headers(headers: &[(String, String)], ids: &mut Ids) -> Vec<(String, String)>
             let value = if name.eq_ignore_ascii_case("location") {
                 location(value, ids)
             } else {
-                value.clone()
+                header_value(name, value)
             };
             (name.clone(), value)
         })
         .collect()
 }
 
-/// A `Location` URL with numeric and UUID path segments made stable.
+/// A header value with a date or reset time made stable, such as `X-Timestamp` on a signed
+/// webhook or `X-RateLimit-Reset`.
+fn header_value(name: &str, value: &str) -> String {
+    if let Some(date) = date(value) {
+        return date;
+    }
+    let is_reset = name.to_ascii_lowercase().ends_with("reset");
+    match value.parse::<u64>() {
+        // A Unix timestamp, not the seconds left: those are small and don't change between runs.
+        Ok(timestamp) if is_reset && timestamp >= 1_000_000_000 => {
+            stable_timestamp(timestamp).to_string()
+        }
+        _ => value.to_owned(),
+    }
+}
+
+/// A `Location` URL with numeric, UUID and ULID path segments made stable.
 fn location(url: &str, ids: &mut Ids) -> String {
     url.split('/')
         .map(|segment| {
-            if is_uuid(segment) {
-                ids.uuid(segment)
+            if let Some(key) = ids.key(segment) {
+                key
             } else if is_number(segment) {
                 segment
                     .parse()
@@ -380,11 +465,25 @@ mod tests {
             ("2026-12-22 09:41:07", "2026-01-01 12:00:00"),
             (
                 "2026-12-22T09:41:07.123+02:00",
-                "2026-01-01T12:00:00.000+00:00",
+                "2026-01-01T12:00:00.000000+00:00",
             ),
             ("2026-12-22T09:41:07-0500", "2026-01-01T12:00:00+0000"),
         ] {
             assert_eq!(super::date(date).as_deref(), Some(stable), "{date}");
+        }
+
+        // Serialisers drop trailing zeros, so one field's fraction changes length between runs.
+        for date in [
+            "2026-12-22T18:17:12.42591Z",
+            "2026-12-22T18:17:08.061925Z",
+            "2026-12-22T18:17:08.5Z",
+            "2026-12-22T18:17:08.061925300Z",
+        ] {
+            assert_eq!(
+                super::date(date).as_deref(),
+                Some("2026-01-01T12:00:00.000000Z"),
+                "{date}"
+            );
         }
         for text in [
             "Dune",
@@ -417,5 +516,96 @@ mod tests {
                 "count": 1_798_000_000,
             })
         );
+    }
+
+    #[test]
+    fn ulids_in_bodies_paths_and_locations() {
+        let mut ids = Ids::default();
+        let mut body = json!({
+            "id": "01mafgbh2f39276rn2pxr66dvz",
+            "user": { "id": "01mafgc23fjajfez086n74jbkn" },
+            "owner_id": "01MAFGBH2F39276RN2PXR66DVZ",
+        });
+        value(&mut body, None, &mut ids);
+        assert_eq!(
+            body,
+            json!({
+                "id": "01kdwpvng00000000000000001",
+                "user": { "id": "01kdwpvng00000000000000002" },
+                "owner_id": "01KDWPVNG00000000000000001",
+            })
+        );
+        assert_eq!(
+            path(
+                "/api/orders/01mafgc23fjajfez086n74jbkn",
+                "/api/orders/{order}",
+                &mut ids
+            ),
+            "/api/orders/01kdwpvng00000000000000002"
+        );
+        assert_eq!(
+            location(
+                "https://shop.test/api/orders/01mafgbt7azxe61z52dawg9495",
+                &mut ids
+            ),
+            "https://shop.test/api/orders/01kdwpvng00000000000000003"
+        );
+    }
+
+    #[test]
+    fn ids_and_dates_in_query_strings() {
+        let mut ids = Ids::default();
+        assert_eq!(
+            query(
+                "category_id=01MAFH3Q0QJMADQ0CG9HDT9N1P&page=2&author_id=88&tag_ids[]=7&since=2026-12-22&q",
+                &mut ids
+            ),
+            "category_id=01KDWPVNG00000000000000001&page=2&author_id=1&tag_ids[]=2&since=2026-01-01&q"
+        );
+    }
+
+    #[test]
+    fn dates_and_reset_times_in_headers() {
+        let headers = [
+            ("X-Timestamp", "2026-12-22T18:31:42+00:00"),
+            ("X-RateLimit-Reset", "1797964290"),
+            ("RateLimit-Reset", "30"),
+            ("X-RateLimit-Remaining", "1797964290"),
+            ("Retry-After", "6"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()));
+        let stable: Vec<String> = super::headers(&headers, &mut Ids::default())
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect();
+        assert_eq!(
+            stable,
+            [
+                "2026-01-01T12:00:00+00:00",
+                "1767268800",
+                "30",
+                "1797964290",
+                "6"
+            ]
+        );
+    }
+
+    #[test]
+    fn ulid_shapes() {
+        assert!(is_ulid("01mafgbh2f39276rn2pxr66dvz"));
+        assert!(is_ulid("01ARZ3NDEKTSV4RRFFQ69G5FAV"));
+        assert!(is_ulid(&format!("{ULID_TIME}0000000000000001")));
+        for text in [
+            // Mixed case, a first character past 7, letters outside Crockford base32, the
+            // wrong length and no letters at all.
+            "01ARZ3NDEKTSV4rrffq69g5fav",
+            "81ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAU",
+            "01ARZ3NDEKTSV4RRFFQ69G5FA",
+            "01234567890123456789012345",
+            "voluptatem-ut-aut-q1hcko",
+        ] {
+            assert!(!is_ulid(text), "{text}");
+        }
     }
 }

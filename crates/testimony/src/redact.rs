@@ -47,12 +47,25 @@ pub fn is_secret_name(name: &str) -> bool {
     SECRET_NAMES.contains(&name.as_str()) || SECRET_PARTS.iter().any(|part| name.contains(part))
 }
 
-/// Whether a header with this name holds a secret.
+/// Whether a header with this name holds a secret. Webhooks sign requests in headers such as
+/// `X-Signature`, `Stripe-Signature` and `X-Hub-Signature-256`.
 pub fn is_secret_header(name: &str) -> bool {
     let lowercase = name.to_ascii_lowercase();
+    let normalized = normalize(name);
     SECRET_HEADERS.contains(&lowercase.as_str())
-        || normalize(name).contains("auth")
+        || normalized.contains("auth")
+        || normalized.contains("signature")
         || is_secret_name(name)
+}
+
+/// Whether a field holds when something happens rather than a secret, such as
+/// `access_token_expires_at` or `tokenExpiresAt`.
+fn is_time_name(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with("_at")
+        || name
+            .strip_suffix("At")
+            .and_then(|rest| rest.chars().last())
+            .is_some_and(char::is_lowercase)
 }
 
 /// Whether a value looks like a credential, whatever it's called.
@@ -87,7 +100,9 @@ pub fn json(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             for (name, field) in fields.iter_mut() {
-                if is_secret_name(name) && !field.is_null() {
+                // `null`, `true` and `false` can't give a secret away, so `has_password` stays.
+                let can_hold_secret = !(field.is_null() || field.is_boolean());
+                if is_secret_name(name) && can_hold_secret && !is_time_name(name) {
                     *field = Value::String(HIDDEN.to_owned());
                 } else {
                     json(field);
@@ -234,6 +249,9 @@ mod tests {
             "X-Api-Key",
             "X-Auth-Token",
             "X-XSRF-TOKEN",
+            "X-Signature",
+            "Stripe-Signature",
+            "X-Hub-Signature-256",
         ] {
             assert!(is_secret_header(name), "{name} should be secret");
         }
@@ -252,6 +270,11 @@ mod tests {
             "tokens": [{ "value": "Bearer abc" }],
             "note": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
             "remember_token": null,
+            "has_password": true,
+            "access_token_expires_at": "2026-12-22T10:00:00Z",
+            "tokenExpiresAt": 1_798_000_000,
+            "token_type": "Bearer",
+            "pin": 1234,
         });
         json(&mut value);
         assert_eq!(
@@ -264,6 +287,11 @@ mod tests {
                 "tokens": "[hidden]",
                 "note": "[hidden]",
                 "remember_token": null,
+                "has_password": true,
+                "access_token_expires_at": "2026-12-22T10:00:00Z",
+                "tokenExpiresAt": 1_798_000_000,
+                "token_type": "[hidden]",
+                "pin": "[hidden]",
             })
         );
     }

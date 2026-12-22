@@ -84,7 +84,7 @@ async fn two_runs_in_a_row_give_identical_docs() {
             "id": 1,
             "uuid": "00000000-0000-4000-8000-000000000001",
             "name": "Ada",
-            "created_at": "2026-01-01T12:00:00.000000000Z",
+            "created_at": "2026-01-01T12:00:00.000000Z",
             "books": [{ "id": 2, "author_id": 1 }],
         })
     );

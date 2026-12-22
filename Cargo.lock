@@ -371,6 +371,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cargo-testimony"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "testimony",
+]
+
+[[package]]
 name = "cbc"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

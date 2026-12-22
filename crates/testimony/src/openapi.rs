@@ -81,6 +81,14 @@ impl Spec {
                 });
             }
         }
+        // By path, then method, so the order doesn't depend on how serde_json keeps keys.
+        operations.sort_by_cached_key(|operation| {
+            let method = operation.method.to_ascii_lowercase();
+            (
+                operation.path.clone(),
+                METHODS.iter().position(|known| *known == method),
+            )
+        });
         Ok(Self { operations })
     }
 }

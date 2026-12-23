@@ -1,7 +1,9 @@
 mod common;
 
-use common::{demo, recording_to, recordings};
+use common::{demo, files, not_recording, recording_to, recordings};
+use laravel::http::client::Attachment;
 use laravel::testing::prelude::*;
+use laravel_testimony::BodyFormat;
 use serde_json::json;
 
 /// Reads its settings from the real environment, as an app's own tests do, so
@@ -57,6 +59,94 @@ async fn saves_the_request_body_and_still_passes_it_on() {
 
     let saved = recordings(directory.path());
     assert_eq!(saved[0].request.body, Some(json!({ "title": "Emma" })));
+}
+
+#[laravel::test]
+async fn saves_a_forms_fields_and_still_passes_the_form_on() {
+    let directory = tempfile::tempdir().unwrap();
+    let response = recording_to(directory.path())
+        .post("/api/echo")
+        .form([
+            ("title", "It's Emma"),
+            ("password", "s3cret"),
+            ("tags[]", "a"),
+            ("tags[]", "b"),
+        ])
+        .await;
+    assert_eq!(
+        response.json()["received"],
+        "title=It%27s+Emma&password=s3cret&tags%5B%5D=a&tags%5B%5D=b"
+    );
+
+    let saved = recordings(directory.path());
+    assert_eq!(saved[0].request.body_format, BodyFormat::Form);
+    assert_eq!(
+        saved[0].request.body,
+        Some(json!({ "title": "It's Emma", "password": "[hidden]", "tags[]": ["a", "b"] }))
+    );
+}
+
+#[laravel::test]
+async fn saves_an_uploads_fields_and_files_but_not_the_files_contents() {
+    let directory = tempfile::tempdir().unwrap();
+    let upload = |app: Application| async move {
+        app.post("/api/echo")
+            .attach(
+                "cover",
+                Attachment::from_data(b"SECRET-FILE-CONTENTS".to_vec(), "cover.png"),
+            )
+            .form([("title", "Dune")])
+            .await
+            .json()
+    };
+    // The handler gets what it would get unrecorded.
+    assert_eq!(
+        upload(recording_to(directory.path())).await,
+        upload(not_recording()).await
+    );
+
+    let saved = recordings(directory.path());
+    assert_eq!(saved[0].request.body_format, BodyFormat::Multipart);
+    assert_eq!(
+        saved[0].request.body,
+        Some(json!({
+            "title": "Dune",
+            "cover": { "filename": "cover.png", "content_type": "image/png", "size": 20 },
+        }))
+    );
+    for file in files(directory.path()) {
+        assert!(!file.contains("SECRET-FILE-CONTENTS"), "{file}");
+    }
+}
+
+#[laravel::test]
+async fn notes_a_body_it_doesnt_record_and_still_passes_it_on() {
+    let directory = tempfile::tempdir().unwrap();
+    let send = |app: Application, content_type: &'static str, body: &'static str| async move {
+        let response = app
+            .post("/api/echo")
+            .header("content-type", content_type)
+            .body(body)
+            .await;
+        (response.status(), response.text())
+    };
+    // Invalid JSON is turned away before the handler, recorded or not.
+    for (content_type, body) in [
+        ("text/csv", "title\nDune"),
+        ("application/json", "{not json"),
+    ] {
+        assert_eq!(
+            send(recording_to(directory.path()), content_type, body).await,
+            send(not_recording(), content_type, body).await
+        );
+    }
+
+    let saved = recordings(directory.path());
+    assert_eq!(saved.len(), 2);
+    for recording in saved {
+        assert_eq!(recording.request.body_format, BodyFormat::Unrecorded);
+        assert_eq!(recording.request.body, None);
+    }
 }
 
 #[laravel::test]

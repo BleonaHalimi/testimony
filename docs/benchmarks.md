@@ -25,8 +25,29 @@ The [script](../scripts/benchmark/run.py) generates recordings like a real suite
 
 Each time is the range of the medians of two runs of the script. On this machine, times swing by up to 2× between runs, so treat them as rough. Memory and file sizes were the same in both runs. A Linux CI runner should give steadier times for comparing versions.
 
+## After making the page smaller, 23 December 2026
+
+The same script, after the page stopped wrapping JSON keys in tags, stopped escaping quotes in text and gave code samples short ids. Median of 3 runs, on the same machine.
+
+| Endpoints | Recordings | Recordings on disk | `build` | `check` | Peak memory, build / check | `index.html` | `testimony.json` |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 100 | 0.2 MiB | 0.05 s | 0.02 s | 8 / 10 MiB | 0.5 MiB | 0.2 MiB |
+| 250 | 1,000 | 1.7 MiB | 0.16 s | 0.17 s | 29 / 45 MiB | 4.4 MiB | 2.1 MiB |
+| 2,000 | 10,000 | 22.2 MiB | 1.32 s | 1.59 s | 235 / 306 MiB | 35.1 MiB | 17.2 MiB |
+
+The page is about a quarter smaller: 4.4 MiB where it was 6.0, and 35.1 where it was 48.0. The times are lower than the baseline's, but they swing by up to 2× on this machine, so they don't show a change.
+
+Opened from disk in headless Chrome 159, on the same machine:
+
+| Endpoints | First paint | `load` |
+| ---: | ---: | ---: |
+| 250 | 0.09 s | 0.15 s |
+| 2,000 | 0.12 s | 0.86 s |
+
+Each benchmark endpoint has a `GET` and a `POST`, so the page lists twice as many: 500 and 4,000.
+
 ## What the numbers say
 
 - **Nothing grows faster than the input.** Timing each phase on its own showed loading, rendering and comparing all growing linearly with the number of recordings or endpoints. Loading is the slowest phase: each file is read, parsed, hidden, normalised and written as JSON again to choose the example.
 - **`check` uses about 1.5× the memory of `build`**, because it holds the committed snapshot and the new one at once.
-- **The page grows by about 24 KiB per endpoint.** Every example carries three code samples. The shop API trial, with 38 endpoints, gives a page of about 1 MiB. At 2,000 endpoints the page is 48 MiB, which is more than a browser opens comfortably. An API that large would want a page per group, which Testimony doesn't make yet.
+- **The page grows by about 18 KiB per endpoint** (24 KiB before it was made smaller). Every example carries three code samples, now about a third of the page; the JSON bodies are another third. At 2,000 endpoints the page is 35 MiB. It opens in under a second, because the browser only lays out what's on screen, but it's a large download. An API that large would want a page per group, which Testimony doesn't make yet.

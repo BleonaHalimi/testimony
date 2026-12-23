@@ -15,6 +15,7 @@ pub fn get(uri: &str, path: &str, body: Value) -> Recording {
             query: None,
             headers: vec![("accept".to_owned(), "application/json".to_owned())],
             body: None,
+            body_format: Default::default(),
         },
         response: RecordedResponse {
             status: 200,

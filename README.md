@@ -6,7 +6,9 @@ Your tests already know your API. Let them testify.
 
 Testimony records the real requests and responses your [Laravel Rust](https://laravel.com/rust) app's tests make, and turns them into a docs page. Every example on the page is something your API actually returned, so the docs can't drift from the code: `cargo testimony check` fails CI when they do.
 
-- Endpoints are grouped by name, each with the success and error responses your tests saw.
+- Endpoints are grouped by their OpenAPI tag or their path, each with the success and error responses your tests saw. The menu can be searched (press `/`) and its groups folded, so a page with hundreds of endpoints is still easy to find your way around.
+- The page has a dark mode, which follows the reader's system until they switch it, and works on phones, where the menu stays at the top of the screen.
+- JSON, form and file upload requests are shown as they were sent, with code samples that send them the same way. Of an upload, only each file's name, type and size are kept, never its contents.
 - Code samples come in curl, JavaScript and PHP.
 - Passwords, tokens, cookies and login headers are hidden before anything is saved.
 - IDs, UUIDs, ULIDs and dates are normalised, in bodies, paths, query strings and headers, so the docs don't change between test runs.
@@ -90,7 +92,7 @@ cargo testimony build --openapi openapi.json
 cargo testimony check --openapi openapi.json
 ```
 
-Each recorded endpoint takes its summary and description from the document, and endpoints no test calls are shown with "No example yet". Routes match even when their parameters are named differently, such as `{id}` and `{book}`.
+Each recorded endpoint takes its summary, description and first tag from the document, and endpoints no test calls are shown with "No example yet". Endpoints with a tag are grouped under it on the page; the rest are grouped by their path. Routes match even when their parameters are named differently, such as `{id}` and `{book}`.
 
 Only JSON documents are read. Convert a YAML one to JSON first. Swagger 2.0 documents aren't read.
 
@@ -110,13 +112,15 @@ The recorder reads two environment variables: `TESTIMONY_RECORD`, which turns re
 
 Only JSON responses from routes in the `api` group, along with the request that produced them and the route pattern, such as `/api/books/{book}`. Empty responses, such as a `204 No Content`, are recorded too. Other content types and streamed responses pass through untouched.
 
-Recording never changes what your app does. Your handlers get the same body bytes, your tests get the same responses, and a request with an invalid JSON body reaches your handler as it would without Testimony. Its body just isn't recorded.
+A request's body is recorded when it's JSON, a form (`application/x-www-form-urlencoded`) or an upload (`multipart/form-data`). Of an upload, each file's name, type and size are recorded, never its contents. Any other body, such as XML, CSV or invalid JSON, isn't recorded: the page says what type it was instead of showing no body.
+
+Recording never changes what your app does. Your handlers get the same body bytes, your tests get the same responses, and a request with an invalid JSON body reaches your app as it would without Testimony.
 
 For each endpoint and status code, the page shows one example. When tests produce several, the one kept is chosen by its content, not by which test ran first, so the page is the same however the tests are ordered. Strings are compared last, so a random value such as an order number changes only its own field, not which example is shown.
 
 Not yet handled:
 
-- Multipart request bodies aren't recorded.
+- Request bodies other than JSON, forms and uploads aren't recorded, and neither are responses that aren't JSON.
 - Numeric IDs are recognised by name (`id`, `*_id` and similar), UUIDs and ULIDs by their shape, and dates only in ISO 8601, so other volatile values can still change the docs between runs.
 - Values your app makes up at random, such as a slug with a random suffix or an order number from `laravel::str::random`, change the docs on every run. Give them fixed values in your tests.
 

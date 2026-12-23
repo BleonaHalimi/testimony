@@ -14,7 +14,7 @@ use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 use laravel::http::{Middleware, Next, Request, Response};
 
-pub use testimony::{RecordedRequest, RecordedResponse, Recording};
+pub use testimony::{BodyFormat, RecordedRequest, RecordedResponse, Recording};
 
 /// Testimony's settings, read from the environment.
 #[derive(Debug, Clone, Section)]
@@ -46,7 +46,8 @@ impl ServiceProvider for TestimonyServiceProvider {
     }
 }
 
-/// Saves each JSON response, the request that produced it, and its route.
+/// Saves each JSON response, the request that produced it, and its route. A request's body is
+/// saved when it's JSON, a form or an upload; of an upload, only each file's name, type and size.
 pub struct RecordTestimony {
     directory: PathBuf,
 }
@@ -71,13 +72,15 @@ impl Middleware for RecordTestimony {
         // The raw bytes are read, not the input, so the recorder never rejects a body: an
         // invalid or oversized one reaches the handler, which answers as it would unrecorded.
         // Input that middleware before this one already read comes along in the parts.
-        let mut body = None;
-        if is_json(request.headers()) {
-            let (parts, raw) = request.into_http().into_parts();
-            let bytes = to_bytes(raw, usize::MAX).await?;
-            body = serde_json::from_slice(&bytes).ok();
-            request = Request::from_http(http::Request::from_parts(parts, Body::from(bytes)));
-        }
+        // JSON, forms and uploads are kept; of an upload, only each file's name, type and size.
+        let (parts, raw) = request.into_http().into_parts();
+        let bytes = to_bytes(raw, usize::MAX).await?;
+        let content_type = parts
+            .headers
+            .get("content-type")
+            .and_then(|value| value.to_str().ok());
+        let (body_format, body) = testimony::body::read(content_type, &bytes);
+        request = Request::from_http(http::Request::from_parts(parts, Body::from(bytes)));
 
         let response = next.run(request).await;
         if !is_recordable(&response) {
@@ -104,6 +107,7 @@ impl Middleware for RecordTestimony {
                     query,
                     headers,
                     body,
+                    body_format,
                 },
                 response: RecordedResponse {
                     status: parts.status.as_u16(),

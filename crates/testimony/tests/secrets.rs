@@ -52,6 +52,7 @@ fn login() -> Recording {
                 "data": JWT,
                 "list": ["ok", "Basic Q0FOQVJZ", JWT],
             })),
+            body_format: Default::default(),
         },
         response: RecordedResponse {
             status: 200,

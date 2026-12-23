@@ -27,8 +27,38 @@ pub struct RecordedRequest {
     pub path: String,
     pub query: Option<String>,
     pub headers: Vec<(String, String)>,
-    /// The JSON body, if the request sent one.
+    /// The body, if the request sent one, as [`body_format`](Self::body_format) says.
     pub body: Option<Value>,
+    /// How the body was sent. Left out of the file when it's JSON, so recordings made before
+    /// forms were recorded still read.
+    #[serde(default, skip_serializing_if = "BodyFormat::is_json")]
+    pub body_format: BodyFormat,
+}
+
+/// How a request's body was sent, and so what [`RecordedRequest::body`] holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyFormat {
+    /// JSON, or no body at all. The body is the JSON.
+    #[default]
+    Json,
+    /// `application/x-www-form-urlencoded`. The body is an object of the fields, each a string,
+    /// or an array of strings for a name sent more than once, such as `tags[]`.
+    Form,
+    /// `multipart/form-data`, as a file upload is sent. The body is an object of the fields, as
+    /// for [`Form`](Self::Form), where a file is an object of its `filename`, `content_type` and
+    /// `size` in bytes. A file's contents are never recorded.
+    Multipart,
+    /// Any other body, such as XML, plain text, or JSON that doesn't parse. It isn't recorded:
+    /// the body is `None`, and the request's `content-type` header says what it was.
+    Unrecorded,
+}
+
+impl BodyFormat {
+    #[must_use]
+    pub fn is_json(&self) -> bool {
+        *self == Self::Json
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

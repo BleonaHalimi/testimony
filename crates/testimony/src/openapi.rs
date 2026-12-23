@@ -27,6 +27,8 @@ pub struct Operation {
     pub operation_id: Option<String>,
     pub summary: Option<String>,
     pub description: Option<String>,
+    /// The operation's tags, in order. The docs group an endpoint under its first.
+    pub tags: Vec<String>,
 }
 
 impl Spec {
@@ -93,6 +95,16 @@ impl Spec {
                     operation_id: text("operationId"),
                     summary: text("summary"),
                     description: text("description"),
+                    tags: operation
+                        .get("tags")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|tag| !tag.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
                 });
             }
         }
@@ -196,7 +208,7 @@ mod tests {
                 "paths": {
                     "/books/{id}": {
                         "parameters": [],
-                        "get": { "operationId": "showBook", "summary": " Show a book " },
+                        "get": { "operationId": "showBook", "summary": " Show a book ", "tags": ["Library", " ", "Books"] },
                         "delete": { "description": "Removes it." }
                     },
                     "/api/me": { "get": {} }
@@ -213,6 +225,7 @@ mod tests {
                     operation_id: Some("showBook".to_owned()),
                     summary: Some("Show a book".to_owned()),
                     description: None,
+                    tags: vec!["Library".to_owned(), "Books".to_owned()],
                 },
                 Operation {
                     method: "DELETE".to_owned(),
@@ -220,6 +233,7 @@ mod tests {
                     operation_id: None,
                     summary: None,
                     description: Some("Removes it.".to_owned()),
+                    tags: vec![],
                 },
                 Operation {
                     method: "GET".to_owned(),
@@ -227,6 +241,7 @@ mod tests {
                     operation_id: None,
                     summary: None,
                     description: None,
+                    tags: vec![],
                 },
             ]
         );

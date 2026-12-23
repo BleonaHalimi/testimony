@@ -1,11 +1,11 @@
 //! Code samples that send a recorded request again: curl, JavaScript and PHP.
 //!
 //! A value that was hidden when it was recorded becomes a placeholder the reader fills in, such as
-//! `YOUR_TOKEN` or `YOUR_PASSWORD`.
+//! `YOUR_TOKEN` or `YOUR_PASSWORD`. So does a file to upload, and a body that wasn't recorded.
 
 use serde_json::Value;
 
-use crate::recording::Recording;
+use crate::recording::{BodyFormat, Recording};
 use crate::redact::HIDDEN;
 
 /// A request, ready to be written as code.
@@ -17,6 +17,59 @@ struct Call {
     /// The bearer token, when the request sent one.
     token: Option<String>,
     body: Option<Value>,
+    format: BodyFormat,
+}
+
+/// One field of a form or upload, in the order sent.
+enum Field {
+    Text(String, String),
+    /// A file to upload: the field's name, the file's name and its content type.
+    File(String, String, String),
+}
+
+impl Call {
+    /// The fields of a form or multipart body, one for each value sent.
+    fn fields(&self) -> Vec<Field> {
+        let mut fields = Vec::new();
+        let Some(Value::Object(body)) = &self.body else {
+            return fields;
+        };
+        for (name, value) in body {
+            let values = match value {
+                Value::Array(values) => values.iter().collect(),
+                value => vec![value],
+            };
+            for value in values {
+                fields.push(match value {
+                    Value::Object(file) => {
+                        let text = |key: &str| {
+                            file.get(key)
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_owned()
+                        };
+                        Field::File(name.clone(), text("filename"), text("content_type"))
+                    }
+                    Value::String(text) => Field::Text(name.clone(), text.clone()),
+                    other => Field::Text(name.clone(), other.to_string()),
+                });
+            }
+        }
+        fields
+    }
+
+    /// The `Content-Type` the request sent, for a body that wasn't recorded.
+    fn content_type(&self) -> &str {
+        self.headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map_or("application/octet-stream", |(_, value)| value.as_str())
+    }
+}
+
+/// `cover` as `YOUR_COVER_FILE`, a file the reader picks.
+fn file_placeholder(name: &str) -> String {
+    format!("{}_FILE", placeholder(name.trim_end_matches("[]")))
 }
 
 impl Call {
@@ -55,12 +108,22 @@ impl Call {
                 headers.push((header_case(name), value));
             }
         }
-        if recording.request.body.is_some()
-            && !headers
-                .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-        {
-            headers.push(("Content-Type".to_owned(), "application/json".to_owned()));
+        let format = recording.request.body_format;
+        match format {
+            // Each client writes a form's or an upload's type itself, and an upload's boundary
+            // must be the one the client chose.
+            BodyFormat::Form | BodyFormat::Multipart => {
+                headers.retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
+            }
+            BodyFormat::Json
+                if recording.request.body.is_some()
+                    && !headers
+                        .iter()
+                        .any(|(name, _)| name.eq_ignore_ascii_case("content-type")) =>
+            {
+                headers.push(("Content-Type".to_owned(), "application/json".to_owned()));
+            }
+            BodyFormat::Json | BodyFormat::Unrecorded => {}
         }
 
         let body = recording.request.body.clone().map(|mut body| {
@@ -74,6 +137,7 @@ impl Call {
             headers,
             token,
             body,
+            format,
         }
     }
 }
@@ -172,10 +236,53 @@ pub fn curl(recording: &Recording, base_url: &str) -> String {
     for (name, value) in &call.headers {
         lines.push(format!("-H {}", shell_quote(&format!("{name}: {value}"))));
     }
-    if let Some(body) = &call.body {
-        lines.push(format!("-d {}", indent(&shell_quote(&pretty(body)), "  ")));
+    match call.format {
+        BodyFormat::Json => {
+            if let Some(body) = &call.body {
+                lines.push(format!("-d {}", indent(&shell_quote(&pretty(body)), "  ")));
+            }
+        }
+        BodyFormat::Form => {
+            for field in call.fields() {
+                if let Field::Text(name, value) = field {
+                    lines.push(format!(
+                        "--data-urlencode {}",
+                        shell_quote(&format!("{name}={value}"))
+                    ));
+                }
+            }
+        }
+        // `--form-string`, so a value that starts with `@` or `<` isn't read as a file.
+        BodyFormat::Multipart => {
+            for field in call.fields() {
+                lines.push(match field {
+                    Field::Text(name, value) => {
+                        format!("--form-string {}", shell_quote(&format!("{name}={value}")))
+                    }
+                    Field::File(name, filename, content_type) => {
+                        let mut file = format!("{name}=@{}", curl_file_name(&filename));
+                        if !content_type.is_empty() {
+                            file.push_str(";type=");
+                            file.push_str(&content_type);
+                        }
+                        format!("-F {}", shell_quote(&file))
+                    }
+                });
+            }
+        }
+        BodyFormat::Unrecorded => lines.push("--data-binary @YOUR_BODY_FILE".to_owned()),
     }
     lines.join(" \\\n  ")
+}
+
+/// A file name as curl's `-F` reads it: in double quotes when it holds a character `-F` gives
+/// a meaning, such as the `;` before `type=`.
+fn curl_file_name(name: &str) -> String {
+    if name.contains([';', ',', '"', '\\']) {
+        format!("\"{}\"", name.replace('\\', r"\\").replace('"', "\\\""))
+    } else {
+        name.to_owned()
+    }
 }
 
 fn shell_quote(text: &str) -> String {
@@ -207,11 +314,55 @@ pub fn javascript(recording: &Recording, base_url: &str) -> String {
     if !headers.is_empty() {
         options.push(format!("  headers: {{\n{}\n  }},", headers.join("\n")));
     }
-    if let Some(body) = &call.body {
-        options.push(format!(
-            "  body: JSON.stringify({}),",
-            indent(&pretty(body), "  ")
-        ));
+    let mut before = String::new();
+    match call.format {
+        BodyFormat::Json => {
+            if let Some(body) = &call.body {
+                options.push(format!(
+                    "  body: JSON.stringify({}),",
+                    indent(&pretty(body), "  ")
+                ));
+            }
+        }
+        BodyFormat::Form => {
+            let pairs: Vec<String> = call
+                .fields()
+                .into_iter()
+                .filter_map(|field| match field {
+                    Field::Text(name, value) => Some(format!(
+                        "    [{}, {}],",
+                        js_string(&name),
+                        js_string(&value)
+                    )),
+                    Field::File(..) => None,
+                })
+                .collect();
+            options.push(format!(
+                "  body: new URLSearchParams([\n{}\n  ]),",
+                pairs.join("\n")
+            ));
+        }
+        BodyFormat::Multipart => {
+            before.push_str("const form = new FormData();\n");
+            for field in call.fields() {
+                let line = match field {
+                    Field::Text(name, value) => {
+                        format!("form.append({}, {});", js_string(&name), js_string(&value))
+                    }
+                    Field::File(name, filename, _) => format!(
+                        "form.append({}, {}, {});",
+                        js_string(&name),
+                        file_placeholder(&name),
+                        js_string(&filename)
+                    ),
+                };
+                before.push_str(&line);
+                before.push('\n');
+            }
+            before.push('\n');
+            options.push("  body: form,".to_owned());
+        }
+        BodyFormat::Unrecorded => options.push("  body: YOUR_BODY,".to_owned()),
     }
 
     let request = if options.is_empty() {
@@ -228,7 +379,7 @@ pub fn javascript(recording: &Recording, base_url: &str) -> String {
     } else {
         ""
     };
-    format!("const response = await {request};{read}")
+    format!("{before}const response = await {request};{read}")
 }
 
 fn js_string(text: &str) -> String {
@@ -274,6 +425,55 @@ pub fn php(recording: &Recording, base_url: &str) -> String {
         call_on(format!("withHeaders([\n{}\n    ])", headers.join("\n")));
     }
 
+    // A form's fields, or an upload's text fields, go in the data array, with a name sent more
+    // than once as an array: `tags[]` as `'tags' => [...]`.
+    let mut data = serde_json::Map::new();
+    match call.format {
+        BodyFormat::Json => {}
+        BodyFormat::Form => call_on("asForm()".to_owned()),
+        BodyFormat::Multipart => {
+            for field in call.fields() {
+                if let Field::File(name, filename, content_type) = field {
+                    let mut arguments = vec![
+                        php_string(&name),
+                        format!("file_get_contents({})", php_string(&filename)),
+                        php_string(&filename),
+                    ];
+                    if !content_type.is_empty() {
+                        arguments
+                            .push(format!("['Content-Type' => {}]", php_string(&content_type)));
+                    }
+                    call_on(format!("attach({})", arguments.join(", ")));
+                }
+            }
+        }
+        BodyFormat::Unrecorded => call_on(format!(
+            "withBody(file_get_contents('YOUR_BODY_FILE'), {})",
+            php_string(call.content_type())
+        )),
+    }
+    if matches!(call.format, BodyFormat::Form | BodyFormat::Multipart) {
+        for field in call.fields() {
+            if let Field::Text(name, value) = field {
+                let key = name.strip_suffix("[]").unwrap_or(&name).to_owned();
+                let value = Value::String(value);
+                match data.get_mut(&key) {
+                    Some(Value::Array(values)) => values.push(value),
+                    Some(existing) => {
+                        let first = existing.take();
+                        *existing = Value::Array(vec![first, value]);
+                    }
+                    None if name.ends_with("[]") => {
+                        data.insert(key, Value::Array(vec![value]));
+                    }
+                    None => {
+                        data.insert(key, value);
+                    }
+                }
+            }
+        }
+    }
+
     let verb = match call.method.as_str() {
         "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" => call.method.to_ascii_lowercase(),
         _ => "send".to_owned(),
@@ -283,8 +483,16 @@ pub fn php(recording: &Recording, base_url: &str) -> String {
         arguments.push(php_string(&call.method));
     }
     arguments.push(php_string(&call.url));
-    if let Some(body) = &call.body {
-        arguments.push(indent(&php_value(body, 1), "    "));
+    match call.format {
+        BodyFormat::Json => {
+            if let Some(body) = &call.body {
+                arguments.push(indent(&php_value(body, 1), "    "));
+            }
+        }
+        BodyFormat::Form | BodyFormat::Multipart if !data.is_empty() => {
+            arguments.push(indent(&php_value(&Value::Object(data), 1), "    "));
+        }
+        BodyFormat::Form | BodyFormat::Multipart | BodyFormat::Unrecorded => {}
     }
     call_on(format!("{verb}({})", arguments.join(", ")));
 
@@ -373,6 +581,7 @@ mod tests {
                     ("user-agent".to_owned(), "laravel-test".to_owned()),
                 ],
                 body: Some(json!({ "title": "It's Emma", "password": HIDDEN, "tags": [1, 2] })),
+                body_format: Default::default(),
             },
             response: RecordedResponse {
                 status: 201,
@@ -456,6 +665,115 @@ mod tests {
         assert_eq!(
             php(&recording, URL),
             "use Illuminate\\Support\\Facades\\Http;\n\n$response = Http::get('https://api.example.com/api/books');"
+        );
+    }
+
+    /// A request with this body, sent as `format` with this content type. Field names are in
+    /// order, so the samples are the same whether or not serde_json keeps the order it was given.
+    fn sent_as(format: BodyFormat, content_type: &str, body: Option<Value>) -> Recording {
+        let mut recording = store();
+        recording.request.query = None;
+        recording.request.headers = vec![
+            ("accept".to_owned(), "application/json".to_owned()),
+            ("content-type".to_owned(), content_type.to_owned()),
+        ];
+        recording.request.body = body;
+        recording.request.body_format = format;
+        recording
+    }
+
+    #[test]
+    fn a_form() {
+        let recording = sent_as(
+            BodyFormat::Form,
+            "application/x-www-form-urlencoded",
+            Some(json!({ "password": HIDDEN, "tags[]": ["a", "b"], "title": "It's Emma" })),
+        );
+        assert_eq!(
+            curl(&recording, URL),
+            "curl -X POST 'https://api.example.com/api/books' \\\n  \
+             -H 'Accept: application/json' \\\n  \
+             --data-urlencode 'password=YOUR_PASSWORD' \\\n  \
+             --data-urlencode 'tags[]=a' \\\n  \
+             --data-urlencode 'tags[]=b' \\\n  \
+             --data-urlencode 'title=It'\\''s Emma'"
+        );
+        assert_eq!(
+            javascript(&recording, URL),
+            "const response = await fetch(\"https://api.example.com/api/books\", {\n  \
+             method: \"POST\",\n  headers: {\n    \"Accept\": \"application/json\",\n  },\n  \
+             body: new URLSearchParams([\n    [\"password\", \"YOUR_PASSWORD\"],\n    \
+             [\"tags[]\", \"a\"],\n    [\"tags[]\", \"b\"],\n    [\"title\", \"It's Emma\"],\n  ]),\n});\n\
+             const data = await response.json();"
+        );
+        assert_eq!(
+            php(&recording, URL),
+            "use Illuminate\\Support\\Facades\\Http;\n\n$response = Http::acceptJson()\n    \
+             ->asForm()\n    ->post('https://api.example.com/api/books', [\n        \
+             'password' => 'YOUR_PASSWORD',\n        'tags' => [\n            'a',\n            'b',\n        ],\n        \
+             'title' => 'It\\'s Emma',\n    ]);\n\n$data = $response->json();"
+        );
+    }
+
+    #[test]
+    fn an_upload() {
+        let recording = sent_as(
+            BodyFormat::Multipart,
+            "multipart/form-data; boundary=laravel-rust-test-boundary",
+            Some(json!({
+                "cover": { "content_type": "image/png", "filename": "cover.png", "size": 4 },
+                "title": "@Dune",
+            })),
+        );
+        assert_eq!(
+            curl(&recording, URL),
+            "curl -X POST 'https://api.example.com/api/books' \\\n  \
+             -H 'Accept: application/json' \\\n  \
+             -F 'cover=@cover.png;type=image/png' \\\n  \
+             --form-string 'title=@Dune'"
+        );
+        assert_eq!(
+            javascript(&recording, URL),
+            "const form = new FormData();\nform.append(\"cover\", YOUR_COVER_FILE, \"cover.png\");\n\
+             form.append(\"title\", \"@Dune\");\n\n\
+             const response = await fetch(\"https://api.example.com/api/books\", {\n  \
+             method: \"POST\",\n  headers: {\n    \"Accept\": \"application/json\",\n  },\n  \
+             body: form,\n});\nconst data = await response.json();"
+        );
+        assert_eq!(
+            php(&recording, URL),
+            "use Illuminate\\Support\\Facades\\Http;\n\n$response = Http::acceptJson()\n    \
+             ->attach('cover', file_get_contents('cover.png'), 'cover.png', ['Content-Type' => 'image/png'])\n    \
+             ->post('https://api.example.com/api/books', [\n        'title' => '@Dune',\n    ]);\n\n\
+             $data = $response->json();"
+        );
+    }
+
+    #[test]
+    fn a_body_that_wasnt_recorded() {
+        let recording = sent_as(BodyFormat::Unrecorded, "text/csv", None);
+        assert_eq!(
+            curl(&recording, URL),
+            "curl -X POST 'https://api.example.com/api/books' \\\n  \
+             -H 'Accept: application/json' \\\n  \
+             -H 'Content-Type: text/csv' \\\n  \
+             --data-binary @YOUR_BODY_FILE"
+        );
+        assert!(
+            javascript(&recording, URL)
+                .contains("    \"Content-Type\": \"text/csv\",\n  },\n  body: YOUR_BODY,\n});")
+        );
+        assert!(php(&recording, URL).contains(
+            "->withBody(file_get_contents('YOUR_BODY_FILE'), 'text/csv')\n    ->post('https://api.example.com/api/books');"
+        ));
+    }
+
+    #[test]
+    fn curl_quotes_file_names_it_would_misread() {
+        assert_eq!(curl_file_name("cover.png"), "cover.png");
+        assert_eq!(
+            curl_file_name(r#"a;b "c" \d.png"#),
+            r#""a;b \"c\" \\d.png""#
         );
     }
 }

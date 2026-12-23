@@ -49,7 +49,16 @@ When recording is on, the provider puts the `RecordTestimony` middleware at the 
 
 1. Takes the route pattern (`/api/books/{book}`) and the handler's name, which only the router knows at this point.
 2. Hides route parameters with secret names, such as `/reset/{token}`, while it still knows the parameters' names.
-3. Reads a JSON request body's raw bytes, then hands the same bytes on to the handler. The recorder never parses the body as the app's input, so a body the app would reject, such as invalid JSON, reaches the handler and gets the handler's own answer. A body that isn't valid JSON is recorded as no body.
+3. Reads the request body's raw bytes, then hands the same bytes on to the handler. The recorder never parses the body as the app's input, so a body the app would reject, such as invalid JSON, reaches the app and gets the app's own answer. What it keeps depends on the body's `Content-Type`, as `body_format` in the recording says ([body.rs](../crates/testimony/src/body.rs)):
+
+   | Body | Kept as |
+   | --- | --- |
+   | JSON | The JSON. `body_format` is left out. |
+   | A form, `application/x-www-form-urlencoded` | An object of the fields, decoded. A name sent more than once, such as `tags[]`, holds an array. `"body_format": "form"` |
+   | An upload, `multipart/form-data` | The fields, as for a form, where a file is `{ "filename", "content_type", "size" }`. A file's contents are never kept. `"body_format": "multipart"` |
+   | Anything else, or JSON that doesn't parse | Nothing. `"body_format": "unrecorded"`, and the page says what the `Content-Type` was. |
+
+   Form fields and file names go through the same hiding and normalising as JSON, so a `password` field is hidden and a `user_id` field is numbered.
 4. Lets the request run.
 5. Saves the exchange if the response is JSON or empty, such as a `204`. Other content types and streamed responses pass through untouched.
 
@@ -115,7 +124,7 @@ Strings are left out first because random values are nearly always strings. In t
 
 With `--openapi openapi.json`, Testimony reads an OpenAPI 3.0 or 3.1 document that another crate generated. Only JSON is read: a YAML document gets an error that says to convert it, and a Swagger 2.0 document gets an error that says it isn't OpenAPI 3. Code: [openapi.rs](../crates/testimony/src/openapi.rs).
 
-- A recorded endpoint takes its operation's summary and description.
+- A recorded endpoint takes its operation's summary, description and first tag. The page groups an endpoint under its tag, and an endpoint with none by its path.
 - An operation no test calls is added with "No example yet", so the gaps in the tests show on the page.
 - Routes match even when their parameters have different names (`{id}` and `{book}`), and paths are joined to the first server's path (a `/v1/books` operation on a `…/api` server is `/api/v1/books`).
 - When two paths are the same route after joining, the first by path wins. A path item that is only a `$ref` isn't followed.
@@ -129,7 +138,15 @@ With `--openapi openapi.json`, Testimony reads an OpenAPI 3.0 or 3.1 document th
 | `testimony.json` | The snapshot: the title, the base URL and every chosen example. `check` compares against it. |
 | `index.html` | The page: one self-contained HTML file, with no other assets, which can be hosted anywhere. |
 
-For each endpoint, the page shows the recorded request and response for every status code. It also has code samples in curl, JavaScript and PHP that send the request again. A hidden value becomes a placeholder the reader fills in, such as `YOUR_TOKEN`. Code: [page.rs](../crates/testimony/src/page.rs) and [samples.rs](../crates/testimony/src/samples.rs).
+For each endpoint, the page shows the recorded request and response for every status code. It also has code samples in curl, JavaScript and PHP that send the request again, as JSON, a form or an upload, as it was sent. A hidden value becomes a placeholder the reader fills in, such as `YOUR_TOKEN`, and so does a file to upload, such as `YOUR_COVER_FILE`. Code: [page.rs](../crates/testimony/src/page.rs) and [samples.rs](../crates/testimony/src/samples.rs).
+
+The page is built to stay usable with hundreds of endpoints:
+
+- **Groups.** An endpoint is grouped under its OpenAPI tag, or else the first word of its path after `api` and any version. A path group of more than 15 endpoints is split by the path's next word where at least two endpoints share it, so `/api/admin/users` and `/api/admin/orders` become `Admin users` and `Admin orders`.
+- **The menu.** It can be searched by method, path, name or group, and `/` jumps to the search box. Its groups fold; with more than 40 endpoints they start folded. The endpoint being read is marked in the menu.
+- **Light and dark.** Every colour has a light and a dark value (`light-dark()`), and the page follows the reader's system until they choose with the button by the title. A one-line script in the `<head>` applies a saved choice before the page is drawn, so it never flashes the other theme.
+- **Phones.** Below 900 px wide, the menu is a bar that stays at the top of the screen and opens over the page, and the bar shows the endpoint being read. On touch screens, tabs and menu links are at least 42 px tall.
+- **Size and speed.** The browser lays out only the endpoints near the screen (`content-visibility: auto`), and the page avoids markup it doesn't need: JSON keys aren't wrapped in tags, quotes in text aren't escaped, and code samples have short ids. Without its script, the page still works, with every group open and no search box.
 
 The title and base URL are saved in the snapshot, so they only need passing once.
 
@@ -229,15 +246,16 @@ The [Compatibility workflow](../.github/workflows/compatibility.yml) runs it on 
 
 ## Performance
 
-See [benchmarks.md](benchmarks.md). With 10,000 recordings for 2,000 endpoints, `build` takes a few seconds and up to 235 MiB, and `check` up to 370 MiB. The page is 48 MiB at that size, about 24 KiB per endpoint.
+See [benchmarks.md](benchmarks.md). With 10,000 recordings for 2,000 endpoints, `build` takes a few seconds and up to 235 MiB, and `check` up to about 370 MiB. The page is 35 MiB at that size, about 18 KiB per endpoint, and opens in Chrome in under a second.
 
 ## Not handled yet
 
 - **Random values the app makes up**, such as a slug with a random suffix. Testimony can't tell them from a real change. Tests need fixed values for them for now. A later option could mark fields to ignore.
-- **Multipart request bodies** aren't recorded.
+- **Other bodies**: request bodies other than JSON, forms and uploads, and responses that aren't JSON, aren't recorded.
+- **One example per status**: when tests send different requests that get the same status, such as two kinds of `422`, the page shows only one of them.
 - **Other volatile values**: numeric IDs are only recognised by name, and dates only in ISO 8601.
 - **Secrets under ordinary names**: hiding goes by name, so a secret in a field with an ordinary name would reach the page.
-- **Very large APIs**: the page is one file, about 24 KiB per endpoint, so an API with thousands of endpoints gets a page too big to open comfortably.
+- **Very large APIs**: the page is one file, about 18 KiB per endpoint. At 2,000 endpoints it opens quickly but is a 35 MiB download; an API that large would want a page per group, which Testimony doesn't make yet.
 - **Docs built before the date and ULID fixes** will show one round of "has a different value" once. Running `cargo testimony build` again fixes it.
 
 ## Where things are

@@ -6,7 +6,7 @@ use std::fmt;
 use serde_json::Value;
 
 use crate::examples::{Endpoint, Examples};
-use crate::recording::Recording;
+use crate::recording::{BodyFormat, Recording};
 
 /// One difference between the old examples and the new.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +38,9 @@ pub enum ChangeKind {
     /// The example requested another path, such as `/api/books/dune` for `/api/books/emma`.
     PathChanged,
     QueryChanged,
-    /// The summary, description or handler.
+    /// The request body is sent another way, such as a form where it was JSON.
+    BodyFormatChanged(BodyFormat, BodyFormat),
+    /// The summary, description, group or handler.
     DetailsChanged,
 }
 
@@ -107,10 +109,25 @@ impl fmt::Display for Change {
             }
             ChangeKind::PathChanged => f.write_str("the request path changed"),
             ChangeKind::QueryChanged => f.write_str("the query string changed"),
+            ChangeKind::BodyFormatChanged(old, new) => write!(
+                f,
+                "the request body is sent as {} where it was sent as {}",
+                format_words(*new),
+                format_words(*old)
+            ),
             ChangeKind::DetailsChanged => {
-                f.write_str("its summary, description or handler changed")
+                f.write_str("its summary, description, group or handler changed")
             }
         }
+    }
+}
+
+fn format_words(format: BodyFormat) -> &'static str {
+    match format {
+        BodyFormat::Json => "JSON",
+        BodyFormat::Form => "a form",
+        BodyFormat::Multipart => "a multipart upload",
+        BodyFormat::Unrecorded => "a body Testimony doesn't record",
     }
 }
 
@@ -145,9 +162,15 @@ pub fn compare(old: &Examples, new: &Examples) -> Vec<Change> {
             (Some(_), None) => changes.push(change(None, ChangeKind::EndpointRemoved)),
             (None, Some(_)) => changes.push(change(None, ChangeKind::EndpointAdded)),
             (Some(before), Some(after)) => {
-                if (&before.summary, &before.description, &before.handler)
-                    != (&after.summary, &after.description, &after.handler)
-                {
+                let details = |endpoint: &Endpoint| {
+                    (
+                        endpoint.summary.clone(),
+                        endpoint.description.clone(),
+                        endpoint.group.clone(),
+                        endpoint.handler.clone(),
+                    )
+                };
+                if details(before) != details(after) {
                     changes.push(change(None, ChangeKind::DetailsChanged));
                 }
                 let by_status = |endpoint: &Endpoint| -> BTreeMap<u16, Recording> {
@@ -190,6 +213,12 @@ fn example_changes(before: &Recording, after: &Recording) -> Vec<ChangeKind> {
     }
     if before.request.query != after.request.query {
         changes.push(ChangeKind::QueryChanged);
+    }
+    if before.request.body_format != after.request.body_format {
+        changes.push(ChangeKind::BodyFormatChanged(
+            before.request.body_format,
+            after.request.body_format,
+        ));
     }
     header_changes(
         Part::Request,
@@ -341,6 +370,7 @@ mod tests {
                 handler: "show_book".to_owned(),
                 summary: None,
                 description: None,
+                group: None,
                 examples: vec![Recording {
                     method: "GET".to_owned(),
                     uri: "/api/books/{book}".to_owned(),
@@ -350,6 +380,7 @@ mod tests {
                         query: None,
                         headers: vec![],
                         body: None,
+                        body_format: Default::default(),
                     },
                     response: RecordedResponse {
                         status: 200,

@@ -102,6 +102,7 @@ fn recording() -> impl Strategy<Value = Recording> {
                         query,
                         headers: headers.clone(),
                         body: request_body,
+                        body_format: Default::default(),
                     },
                     response: RecordedResponse {
                         status,

@@ -11,7 +11,7 @@ use std::process::Command;
 
 use common::get;
 use serde_json::json;
-use testimony::{Recording, samples};
+use testimony::{BodyFormat, Recording, samples};
 
 /// Requests of every kind, with text that is awkward in each language.
 fn requests() -> Vec<Recording> {
@@ -44,6 +44,35 @@ fn requests() -> Vec<Recording> {
 
         recording.response.body = serde_json::Value::Null;
         recording.request.body = Some(json!([]));
+        all.push(recording.clone());
+
+        // A form, an upload, and a body that wasn't recorded.
+        let fields = json!({
+            "title": awkward,
+            "password": "[hidden]",
+            "tags[]": ["a", awkward],
+            awkward: "as a name",
+            "@starts": "@/etc/passwd",
+        });
+        recording.request.body_format = BodyFormat::Form;
+        recording.request.headers[1].1 = "application/x-www-form-urlencoded".to_owned();
+        recording.request.body = Some(fields.clone());
+        all.push(recording.clone());
+
+        let mut upload = fields;
+        upload["cover"] = json!({ "filename": "it's a \"cover\"; v2.png", "content_type": "image/png", "size": 4 });
+        upload["pages[]"] = json!([
+            { "filename": "a.txt", "content_type": "text/plain", "size": 1 },
+            { "filename": "b.txt", "content_type": "", "size": 1 },
+        ]);
+        recording.request.body_format = BodyFormat::Multipart;
+        recording.request.headers[1].1 = "multipart/form-data; boundary=x".to_owned();
+        recording.request.body = Some(upload);
+        all.push(recording.clone());
+
+        recording.request.body_format = BodyFormat::Unrecorded;
+        recording.request.headers[1].1 = "text/csv".to_owned();
+        recording.request.body = None;
         all.push(recording);
     }
     all
@@ -132,6 +161,52 @@ fn curl_samples_keep_their_text() {
         let output = run("sh", &[], &script);
         assert!(output.status.success(), "{code}");
         let words = String::from_utf8(output.stdout).unwrap();
+        let fields = || {
+            let Some(serde_json::Value::Object(fields)) = &recording.request.body else {
+                panic!("no fields in {code}");
+            };
+            fields.clone()
+        };
+        let sent = |flag: &str, name: &str, value: &str| {
+            let value = if value == "[hidden]" {
+                "YOUR_PASSWORD"
+            } else {
+                value
+            };
+            let word = format!("\n{flag}\n{name}={value}\n");
+            assert!(words.contains(&word), "{word:?} isn't in {code}");
+        };
+        match recording.request.body_format {
+            BodyFormat::Form | BodyFormat::Multipart => {
+                let flag = if recording.request.body_format == BodyFormat::Form {
+                    "--data-urlencode"
+                } else {
+                    "--form-string"
+                };
+                for (name, value) in fields() {
+                    match value {
+                        serde_json::Value::String(value) => sent(flag, &name, &value),
+                        serde_json::Value::Array(values) => {
+                            for value in values {
+                                match value.as_str() {
+                                    Some(value) => sent(flag, &name, value),
+                                    None => sent("-F", &name, &file(&value)),
+                                }
+                            }
+                        }
+                        file_value => sent("-F", &name, &file(&file_value)),
+                    }
+                }
+                assert!(!words.contains("Content-Type"), "{code}");
+                continue;
+            }
+            BodyFormat::Unrecorded => {
+                assert!(words.contains("\n--data-binary\n@YOUR_BODY_FILE"), "{code}");
+                assert!(words.contains("Content-Type: text/csv"), "{code}");
+                continue;
+            }
+            BodyFormat::Json => {}
+        }
         if let Some(body) = &recording.request.body {
             let sent: serde_json::Value = serde_json::from_str(
                 words
@@ -146,5 +221,19 @@ fn curl_samples_keep_their_text() {
             }
             assert_eq!(sent, expected, "{code}");
         }
+    }
+}
+
+/// How curl's `-F` names a file to upload: `@` and its name, and its type when it has one.
+fn file(file: &serde_json::Value) -> String {
+    let name = file["filename"].as_str().unwrap();
+    let name = if name.contains([';', ',', '"', '\\']) {
+        format!("\"{}\"", name.replace('\\', r"\\").replace('"', "\\\""))
+    } else {
+        name.to_owned()
+    };
+    match file["content_type"].as_str().unwrap() {
+        "" => format!("@{name}"),
+        content_type => format!("@{name};type={content_type}"),
     }
 }

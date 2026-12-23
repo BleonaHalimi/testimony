@@ -57,6 +57,14 @@ async fn destroy_book(Params(_book): Params<u64>) -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
+/// Takes a book's cover as an upload. The framework reads the upload, so the handler only answers.
+async fn store_cover(Params(book): Params<u64>) -> (StatusCode, Json<Value>) {
+    (
+        StatusCode::CREATED,
+        Json(json!({ "id": book, "has_cover": true })),
+    )
+}
+
 async fn show_author(Params(author): Params<u64>) -> Json<Value> {
     Json(json!({ "id": author, "name": "Ada", "books": [{ "id": 7, "title": "Dune" }] }))
 }
@@ -165,6 +173,7 @@ pub fn demo() -> ApplicationBuilder {
                 route.get("/books/{book}", show_book);
                 route.put("/books/{book}", update_book);
                 route.delete("/books/{book}", destroy_book);
+                route.post("/books/{book}/cover", store_cover);
                 route.get("/authors/{author}", show_author);
                 route.get("/me", show_me);
                 route.post("/books", store_book);

@@ -4,7 +4,7 @@ mod common;
 
 use common::{book, with_method, with_status};
 use serde_json::json;
-use testimony::{Endpoint, Examples, Recording, compare};
+use testimony::{BodyFormat, Endpoint, Examples, Recording, compare};
 
 fn examples(recordings: &[Recording]) -> Examples {
     Examples::from_recordings(recordings)
@@ -198,7 +198,21 @@ fn the_request() {
 }
 
 #[test]
-fn summary_description_and_handler() {
+fn the_way_the_request_body_is_sent() {
+    let mut post = with_method(book(7), "POST");
+    post.request.body = Some(json!({ "title": "Dune" }));
+    assert_eq!(
+        after(&[post], |recordings| {
+            recordings[0].request.body_format = BodyFormat::Form;
+        }),
+        [
+            "POST /api/books/{book} (200): the request body is sent as a form where it was sent as JSON"
+        ]
+    );
+}
+
+#[test]
+fn summary_description_group_and_handler() {
     let old = examples(&[book(7)]);
     let changed = |change: fn(&mut Endpoint)| {
         let mut new = old.clone();
@@ -208,7 +222,7 @@ fn summary_description_and_handler() {
             .map(ToString::to_string)
             .collect::<Vec<_>>()
     };
-    let expected = ["GET /api/books/{book}: its summary, description or handler changed"];
+    let expected = ["GET /api/books/{book}: its summary, description, group or handler changed"];
     assert_eq!(
         changed(|endpoint| endpoint.summary = Some("Show a book".to_owned())),
         expected
@@ -219,6 +233,10 @@ fn summary_description_and_handler() {
     );
     assert_eq!(
         changed(|endpoint| endpoint.handler = "app::other".to_owned()),
+        expected
+    );
+    assert_eq!(
+        changed(|endpoint| endpoint.group = Some("Library".to_owned())),
         expected
     );
 }

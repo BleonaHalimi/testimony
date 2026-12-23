@@ -29,6 +29,10 @@ pub struct Endpoint {
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The group the docs show the endpoint in: the first tag of its OpenAPI operation. Without
+    /// one, the docs group endpoints by their path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     /// Ordered by status code. Empty for an endpoint only the OpenAPI document knows.
     pub examples: Vec<Recording>,
 }
@@ -104,6 +108,7 @@ impl Examples {
                     handler,
                     summary: None,
                     description: None,
+                    group: None,
                     examples,
                 }
             })
@@ -111,8 +116,8 @@ impl Examples {
         Self { endpoints }
     }
 
-    /// Add what an OpenAPI document says. A recorded endpoint takes the summary and description
-    /// of its operation; an operation no test called is added with no examples, so the docs can
+    /// Add what an OpenAPI document says. A recorded endpoint takes the summary, description and
+    /// first tag of its operation; an operation no test called is added with no examples, so the docs can
     /// say it has none yet. Parameter names don't need to match: `{id}` is `{book}`.
     #[must_use]
     pub fn with_spec(mut self, spec: &Spec) -> Self {
@@ -129,6 +134,7 @@ impl Examples {
                         .description
                         .take()
                         .or(operation.description.clone());
+                    endpoint.group = endpoint.group.take().or(operation.tags.first().cloned());
                 }
                 None => self.endpoints.push(Endpoint {
                     method: operation.method.clone(),
@@ -136,6 +142,7 @@ impl Examples {
                     handler: operation.operation_id.clone().unwrap_or_default(),
                     summary: operation.summary.clone(),
                     description: operation.description.clone(),
+                    group: operation.tags.first().cloned(),
                     examples: Vec::new(),
                 }),
             }

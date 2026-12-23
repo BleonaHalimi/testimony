@@ -17,6 +17,7 @@ fn record(directory: &Path, body: Value) {
             query: None,
             headers: vec![("accept".to_owned(), "application/json".to_owned())],
             body: None,
+            body_format: Default::default(),
         },
         response: RecordedResponse {
             status: 200,

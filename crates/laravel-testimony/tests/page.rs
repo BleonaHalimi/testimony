@@ -1,16 +1,17 @@
-//! Records the demo's 10 endpoints and builds the docs page from them and the demo's
-//! `openapi.json`, which lists two more endpoints no test calls. The page is written to
+//! Records the demo's 11 endpoints and builds the docs page from them and the demo's
+//! `openapi.json`, which lists two more endpoints no test calls and groups three by a tag. The page is written to
 //! `crates/laravel-testimony/target/docs/index.html`.
 
 mod common;
 
 use common::recording_to;
+use laravel::http::client::Attachment;
 use laravel::testing::prelude::*;
 use serde_json::json;
 use testimony::{Examples, PageOptions, Spec};
 
 #[laravel::test]
-async fn builds_the_docs_page_for_ten_endpoints_and_two_untested_ones() {
+async fn builds_the_docs_page_for_eleven_endpoints_and_two_untested_ones() {
     let directory = tempfile::tempdir().unwrap();
     let app = recording_to(directory.path());
 
@@ -35,6 +36,11 @@ async fn builds_the_docs_page_for_ten_endpoints_and_two_untested_ones() {
         .await
         .assert_ok();
     app.delete("/api/books/7").await.assert_no_content();
+    app.post("/api/books/7/cover")
+        .attach("cover", Attachment::from_data(vec![0; 2_400], "dune.png"))
+        .form([("alt", "A desert at dusk")])
+        .await
+        .assert_created();
     app.post("/api/authors")
         .json(json!({ "name": "Ada" }))
         .await
@@ -52,7 +58,7 @@ async fn builds_the_docs_page_for_ten_endpoints_and_two_untested_ones() {
     app.get("/api/me").await.assert_status(401);
 
     let examples = Examples::load(directory.path()).unwrap();
-    assert_eq!(examples.endpoints.len(), 10);
+    assert_eq!(examples.endpoints.len(), 11);
 
     let spec =
         Spec::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/openapi.json"))
@@ -60,7 +66,7 @@ async fn builds_the_docs_page_for_ten_endpoints_and_two_untested_ones() {
     let examples = examples.with_spec(&spec);
     assert_eq!(
         examples.endpoints.len(),
-        12,
+        13,
         "the spec's `{{id}}` routes should match the recorded `{{book}}` and `{{author}}` ones"
     );
     let untested: Vec<String> = examples
@@ -84,14 +90,20 @@ async fn builds_the_docs_page_for_ten_endpoints_and_two_untested_ones() {
         "404 Not Found",
         "422 Unprocessable Content",
         "204 No Content",
-        "curl -X POST &#39;https://bookshelf.test/api/books&#39;",
-        "Http::withToken(&#39;YOUR_TOKEN&#39;)",
+        "curl -X POST 'https://bookshelf.test/api/books'",
+        "Http::withToken('YOUR_TOKEN')",
         "/api/reset-password/{token}",
         "Sign in",
         "Trades an email and password",
         "List authors",
         "Delete author",
-        "12 endpoints. 10 are shown",
+        "13 endpoints · 2 without examples",
+        "Multipart form",
+        "dune.png",
+        "file, image/png, 2.4 KB",
+        "-F 'cover=@dune.png;type=image/png'",
+        "--form-string 'alt=A desert at dusk'",
+        "<h2 id=\"account-title\">Account</h2>",
     ] {
         assert!(
             page.contains(expected),

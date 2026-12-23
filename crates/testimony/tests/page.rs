@@ -58,6 +58,7 @@ fn page(attack: &str) -> String {
         handler: attack.to_owned(),
         summary: None,
         description: Some(attack.to_owned()),
+        group: Some(attack.to_owned()),
         examples: Vec::new(),
     });
     render(
@@ -74,10 +75,12 @@ fn markup_from_the_api_is_shown_as_text() {
     for attack in ATTACKS {
         let page = page(attack);
         let lowercase = page.to_ascii_lowercase();
-        // The page's own script is the only one, and no tag from the API made it in.
-        assert_eq!(lowercase.matches("<script").count(), 1, "{attack}");
-        assert_eq!(lowercase.matches("</script").count(), 1, "{attack}");
-        for tag in ["<img", "<svg", "<iframe", "<!-- -->", "<style>body"] {
+        // The page's own two scripts are the only ones, and no tag from the API made it in.
+        assert_eq!(lowercase.matches("<script").count(), 2, "{attack}");
+        assert_eq!(lowercase.matches("</script").count(), 2, "{attack}");
+        // The theme button's two icons are the only SVG.
+        assert_eq!(lowercase.matches("<svg").count(), 2, "{attack}");
+        for tag in ["<img", "<iframe", "<!-- -->", "<style>body"] {
             assert!(
                 !lowercase.contains(tag),
                 "{tag} from {attack} reached the page"
@@ -143,5 +146,5 @@ fn a_page_with_thousands_of_endpoints() {
     let examples = Examples::from_recordings(&recordings);
     assert_eq!(examples.endpoints.len(), 2_000);
     let page = render(&examples, &PageOptions::default());
-    assert_eq!(page.matches("<script").count(), 1);
+    assert_eq!(page.matches("<script").count(), 2);
 }

@@ -26,15 +26,16 @@
     "/login": {
       "post": {
         "operationId": "login",
+        "tags": ["Account"],
         "summary": "Sign in",
         "description": "Trades an email and password for a token to send with the other requests."
       }
     },
     "/reset-password/{token}": {
-      "post": { "operationId": "resetPassword" }
+      "post": { "operationId": "resetPassword", "tags": ["Account"] }
     },
     "/me": {
-      "get": { "operationId": "showMe" }
+      "get": { "operationId": "showMe", "tags": ["Account"] }
     }
   }
 }

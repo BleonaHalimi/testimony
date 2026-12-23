@@ -1,0 +1,35 @@
+# Times `cargo testimony build` and `check` on generated recordings, on a Linux runner,
+# where times are steadier than on a laptop. It only runs when started by hand, from the
+# Actions tab. The report is shown on the run's summary page and kept as an artifact.
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Runs per size
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run the benchmark
+        env:
+          RUNS: ${{ inputs.runs }}
+        run: python3 scripts/benchmark/run.py --runs "$RUNS"
+      - name: Show the report
+        run: cat target/benchmark/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-report
+          path: target/benchmark/report.md

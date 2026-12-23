@@ -256,7 +256,6 @@ See [benchmarks.md](benchmarks.md). With 10,000 recordings for 2,000 endpoints, 
 - **Other volatile values**: numeric IDs are only recognised by name, and dates only in ISO 8601.
 - **Secrets under ordinary names**: hiding goes by name, so a secret in a field with an ordinary name would reach the page.
 - **Very large APIs**: the page is one file, about 18 KiB per endpoint. At 2,000 endpoints it opens quickly but is a 35 MiB download; an API that large would want a page per group, which Testimony doesn't make yet.
-- **Docs built before the date and ULID fixes** will show one round of "has a different value" once. Running `cargo testimony build` again fixes it.
 
 ## Where things are
 

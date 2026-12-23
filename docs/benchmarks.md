@@ -23,7 +23,7 @@ The [script](../scripts/benchmark/run.py) generates recordings like a real suite
 | OS | Windows 11 Home (10.0.26300) |
 | Rust | 1.100.1 |
 
-Each time is the range of the medians of two runs of the script. On this machine, times swing by up to 2× between runs, so treat them as rough. Memory and file sizes were the same in both runs. A Linux CI runner should give steadier times for comparing versions.
+Each time is the range of the medians of two runs of the script. On this machine, times swing by up to 2× between runs, so treat them as rough. Memory and file sizes were the same in both runs. For steadier times to compare versions against, run the **Benchmark** workflow from the Actions tab. It runs the same script on a Linux runner and shows the report on the run's summary page.
 
 ## After making the page smaller, 23 December 2026
 

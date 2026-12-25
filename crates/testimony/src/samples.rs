@@ -14,11 +14,61 @@ struct Call {
     url: String,
     /// The headers worth showing a reader, without `Authorization`.
     headers: Vec<(String, String)>,
-    /// The bearer token, when the request sent one.
-    token: Option<String>,
+    /// How the request logged in, when it sent `Authorization`.
+    auth: Option<Auth>,
     body: Option<Value>,
     format: BodyFormat,
 }
+
+/// The `Authorization` a request sent. Its credentials were hidden, so the reader fills them in.
+enum Auth {
+    /// The token, `YOUR_TOKEN` when it was hidden.
+    Bearer(String),
+    Basic,
+    Digest,
+    /// Another scheme, and its credentials.
+    Other(String, String),
+}
+
+impl Auth {
+    /// A saved value: `Basic [hidden]`, or `[hidden]` alone from a version that didn't keep the
+    /// scheme, which is taken as a bearer token.
+    fn of(value: &str) -> Self {
+        let credentials = |credentials: &str| {
+            if credentials.trim() == HIDDEN {
+                "YOUR_TOKEN".to_owned()
+            } else {
+                credentials.trim().to_owned()
+            }
+        };
+        let Some(scheme) = crate::redact::scheme(value) else {
+            return Self::Bearer(credentials(value));
+        };
+        let rest = &value.trim()[scheme.len()..];
+        match scheme.to_ascii_lowercase().as_str() {
+            "bearer" => Self::Bearer(credentials(rest)),
+            "basic" => Self::Basic,
+            "digest" => Self::Digest,
+            _ => Self::Other(
+                scheme.to_owned(),
+                credentials(rest).replace("YOUR_TOKEN", "YOUR_CREDENTIALS"),
+            ),
+        }
+    }
+
+    /// The `Authorization` header to send, for clients that are given it as a header.
+    fn header(&self) -> String {
+        match self {
+            Self::Bearer(token) => format!("Bearer {token}"),
+            Self::Basic => "Basic YOUR_CREDENTIALS".to_owned(),
+            Self::Digest => "Digest YOUR_CREDENTIALS".to_owned(),
+            Self::Other(scheme, credentials) => format!("{scheme} {credentials}"),
+        }
+    }
+}
+
+const USERNAME: &str = "YOUR_USERNAME";
+const PASSWORD: &str = "YOUR_PASSWORD";
 
 /// One field of a form or upload, in the order sent.
 enum Field {
@@ -90,15 +140,11 @@ impl Call {
         }
 
         let mut headers = Vec::new();
-        let mut token = None;
+        let mut auth = None;
         for (name, value) in &recording.request.headers {
             let lowercase = name.to_ascii_lowercase();
             if lowercase == "authorization" {
-                token = Some(if value == HIDDEN {
-                    "YOUR_TOKEN".to_owned()
-                } else {
-                    value.trim_start_matches("Bearer ").to_owned()
-                });
+                auth = Some(Auth::of(value));
             } else if shows_header(&lowercase) {
                 let value = if value == HIDDEN {
                     placeholder(name)
@@ -135,7 +181,7 @@ impl Call {
             method: recording.method.to_ascii_uppercase(),
             url,
             headers,
-            token,
+            auth,
             body,
             format,
         }
@@ -222,16 +268,26 @@ fn placeholders_in_json(value: &mut Value, name: Option<&str>) {
 #[must_use]
 pub fn curl(recording: &Recording, base_url: &str) -> String {
     let call = Call::of(recording, base_url);
-    let mut lines = vec![if call.method == "GET" {
-        format!("curl {}", shell_quote(&call.url))
-    } else {
-        format!("curl -X {} {}", call.method, shell_quote(&call.url))
+    // `-X HEAD` would wait for a body that never comes; `-I` sends a `HEAD` and expects none.
+    let mut lines = vec![match call.method.as_str() {
+        "GET" => format!("curl {}", shell_quote(&call.url)),
+        "HEAD" => format!("curl -I {}", shell_quote(&call.url)),
+        method => format!("curl -X {method} {}", shell_quote(&call.url)),
     }];
-    if let Some(token) = &call.token {
-        lines.push(format!(
+    match &call.auth {
+        Some(Auth::Basic) => lines.push(format!(
+            "-u {}",
+            shell_quote(&format!("{USERNAME}:{PASSWORD}"))
+        )),
+        Some(Auth::Digest) => lines.push(format!(
+            "--digest -u {}",
+            shell_quote(&format!("{USERNAME}:{PASSWORD}"))
+        )),
+        Some(auth) => lines.push(format!(
             "-H {}",
-            shell_quote(&format!("Authorization: Bearer {token}"))
-        ));
+            shell_quote(&format!("Authorization: {}", auth.header()))
+        )),
+        None => {}
     }
     for (name, value) in &call.headers {
         lines.push(format!("-H {}", shell_quote(&format!("{name}: {value}"))));
@@ -302,14 +358,15 @@ pub fn javascript(recording: &Recording, base_url: &str) -> String {
         .iter()
         .map(|(name, value)| format!("    {}: {},", js_string(name), js_string(value)))
         .collect();
-    if let Some(token) = &call.token {
-        headers.insert(
-            0,
-            format!(
-                "    Authorization: {},",
-                js_string(&format!("Bearer {token}"))
+    if let Some(auth) = &call.auth {
+        let value = match auth {
+            Auth::Basic => format!(
+                "\"Basic \" + btoa({})",
+                js_string(&format!("{USERNAME}:{PASSWORD}"))
             ),
-        );
+            auth => js_string(&auth.header()),
+        };
+        headers.insert(0, format!("    Authorization: {value},"));
     }
     if !headers.is_empty() {
         options.push(format!("  headers: {{\n{}\n  }},", headers.join("\n")));
@@ -401,8 +458,24 @@ pub fn php(recording: &Recording, base_url: &str) -> String {
         }
     };
 
-    if let Some(token) = &call.token {
-        call_on(format!("withToken({})", php_string(token)));
+    match &call.auth {
+        Some(Auth::Bearer(token)) => call_on(format!("withToken({})", php_string(token))),
+        Some(Auth::Basic) => call_on(format!(
+            "withBasicAuth({}, {})",
+            php_string(USERNAME),
+            php_string(PASSWORD)
+        )),
+        Some(Auth::Digest) => call_on(format!(
+            "withDigestAuth({}, {})",
+            php_string(USERNAME),
+            php_string(PASSWORD)
+        )),
+        Some(Auth::Other(scheme, credentials)) => call_on(format!(
+            "withToken({}, {})",
+            php_string(credentials),
+            php_string(scheme)
+        )),
+        None => {}
     }
     let mut headers = Vec::new();
     let mut accepts_json = false;
@@ -592,6 +665,81 @@ mod tests {
     }
 
     const URL: &str = "https://api.example.com/";
+
+    fn with_auth(value: &str) -> Recording {
+        let mut recording = store();
+        recording.request.headers[0].1 = value.to_owned();
+        recording.request.body = None;
+        recording.request.query = None;
+        recording
+    }
+
+    /// The scheme is kept when the credentials are hidden, so each sample logs in the same way.
+    #[test]
+    fn each_way_of_logging_in() {
+        let samples = |value: &str| {
+            let recording = with_auth(value);
+            [
+                curl(&recording, URL),
+                javascript(&recording, URL),
+                php(&recording, URL),
+            ]
+            .map(|code| code.lines().take(4).collect::<Vec<_>>().join("\n"))
+        };
+        let [curl, javascript, php] = samples("Basic [hidden]");
+        assert!(
+            curl.contains("\n  -u 'YOUR_USERNAME:YOUR_PASSWORD' \\"),
+            "{curl}"
+        );
+        assert!(
+            javascript
+                .contains("Authorization: \"Basic \" + btoa(\"YOUR_USERNAME:YOUR_PASSWORD\"),"),
+            "{javascript}"
+        );
+        assert!(
+            php.contains("Http::withBasicAuth('YOUR_USERNAME', 'YOUR_PASSWORD')"),
+            "{php}"
+        );
+
+        let [curl, _, php] = samples("Digest [hidden]");
+        assert!(
+            curl.contains("--digest -u 'YOUR_USERNAME:YOUR_PASSWORD'"),
+            "{curl}"
+        );
+        assert!(php.contains("withDigestAuth("), "{php}");
+
+        for value in ["Bearer [hidden]", "[hidden]"] {
+            let [curl, javascript, php] = samples(value);
+            assert!(
+                curl.contains("'Authorization: Bearer YOUR_TOKEN'"),
+                "{curl}"
+            );
+            assert!(javascript.contains("\"Bearer YOUR_TOKEN\""), "{javascript}");
+            assert!(php.contains("withToken('YOUR_TOKEN')"), "{php}");
+        }
+
+        let [curl, javascript, php] = samples("HMAC-SHA256 [hidden]");
+        assert!(
+            curl.contains("'Authorization: HMAC-SHA256 YOUR_CREDENTIALS'"),
+            "{curl}"
+        );
+        assert!(
+            javascript.contains("\"HMAC-SHA256 YOUR_CREDENTIALS\""),
+            "{javascript}"
+        );
+        assert!(
+            php.contains("withToken('YOUR_CREDENTIALS', 'HMAC-SHA256')"),
+            "{php}"
+        );
+    }
+
+    /// `curl -X HEAD` waits for a body that never comes.
+    #[test]
+    fn a_head_request_uses_curl_i() {
+        let mut recording = with_auth("Bearer [hidden]");
+        recording.method = "HEAD".to_owned();
+        assert!(curl(&recording, URL).starts_with("curl -I 'https://api.example.com/api/books'"));
+    }
 
     #[test]
     fn curl_command() {

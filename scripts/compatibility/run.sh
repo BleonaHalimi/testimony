@@ -54,6 +54,9 @@ run_project() {
     NAME="$(basename "$file" .sh)"
     local REVISION="" TEST_COMMAND="cargo test" APP_FILE="src/app.rs"
     local RUNS="${RUNS:-3}" CHANGE_FILE="" CHANGE_FIELD="" CHANGE_RENAME="" EXPECTED_CHANGE=""
+    # An app with only web routes: it's here to show the recorder breaks none of its tests, and
+    # it must record nothing.
+    local WEB_ONLY=0
     local -a SECRETS=() KNOWN_UNSTABLE=()
     unset -f setup openapi 2>/dev/null || true
     # shellcheck source=/dev/null
@@ -150,6 +153,15 @@ run_project() {
     fi
     local count
     count="$(find "$recordings" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')"
+    if [[ "$WEB_ONLY" -eq 1 ]]; then
+        if [[ "$count" -eq 0 ]]; then
+            pass "nothing was recorded, as expected: the app has no \`api\` routes"
+        else
+            fail "$count recordings were made, but the app has no \`api\` routes"
+        fi
+        say ""
+        return "$failed"
+    fi
     if [[ "$count" -eq 0 ]]; then
         fail "nothing was recorded"
         return 1
@@ -211,7 +223,11 @@ run_project() {
         fi
     done
     local known_note=""
-    [[ ${#KNOWN_UNSTABLE[@]} -eq 0 ]] || known_note=", apart from ${#KNOWN_UNSTABLE[@]} known kinds of random value"
+    case ${#KNOWN_UNSTABLE[@]} in
+        0) ;;
+        1) known_note=", apart from 1 known kind of random value" ;;
+        *) known_note=", apart from ${#KNOWN_UNSTABLE[@]} known kinds of random value" ;;
+    esac
     if [[ "$stable" -eq "$RUNS" ]]; then
         pass "\`check\` passed on $stable of $RUNS fresh recordings with no code change$known_note"
     else

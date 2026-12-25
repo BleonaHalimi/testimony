@@ -57,7 +57,8 @@ async fn no_secret_reaches_the_disk() {
             .request
             .headers
             .iter()
-            .any(|(name, value)| name == "authorization" && value == "[hidden]")
+            .any(|(name, value)| name == "authorization" && value == "Bearer [hidden]"),
+        "the scheme is kept, so the docs can say how to log in"
     );
     assert!(
         recording

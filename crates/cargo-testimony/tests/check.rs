@@ -117,8 +117,42 @@ fn a_page_checked_out_with_crlf_is_still_up_to_date() {
     assert_eq!(cargo_testimony(project, &["check"]).0, 0);
 }
 
+/// Only one example per status is shown, but a field that goes from any recording of it fails
+/// the check.
 #[test]
-fn a_page_edited_by_hand_fails_the_check() {
+fn a_field_gone_from_a_response_that_isnt_the_example_fails_the_check() {
+    let project = tempfile::tempdir().unwrap();
+    let project = project.path();
+    // Each recording has a field the other hasn't, so whichever is the example, the other's
+    // field is saved beside it, and read back by `check`.
+    record(
+        &recordings(project),
+        json!({ "id": 7, "isbn": "0441013597" }),
+    );
+    record(&recordings(project), json!({ "id": 7, "pages": 412 }));
+    assert_eq!(cargo_testimony(project, &["build"]).0, 0);
+    let snapshot = std::fs::read_to_string(project.join("docs/api/testimony.json")).unwrap();
+    assert!(snapshot.contains("other_fields"), "{snapshot}");
+    let (code, output) = cargo_testimony(project, &["check"]);
+    assert_eq!(code, 0, "{output}");
+
+    // Both fields go: one from the example, one from the other response.
+    std::fs::remove_dir_all(recordings(project)).unwrap();
+    record(&recordings(project), json!({ "id": 7 }));
+    record(&recordings(project), json!({ "id": 7 }));
+    let (code, output) = cargo_testimony(project, &["check"]);
+    assert_eq!(code, 1, "{output}");
+    assert!(output.contains("seen in another test, is gone"), "{output}");
+    assert!(
+        output.contains("isbn") && output.contains("pages"),
+        "{output}"
+    );
+}
+
+/// A page drawn differently, by another version of Testimony or by hand, shows the same API, so
+/// it's a warning: upgrading Testimony doesn't fail CI. A change to the API still does.
+#[test]
+fn a_page_drawn_differently_is_a_warning() {
     let project = tempfile::tempdir().unwrap();
     let project = project.path();
     record(&recordings(project), json!({ "id": 7 }));
@@ -126,8 +160,15 @@ fn a_page_edited_by_hand_fails_the_check() {
     std::fs::write(project.join("docs/api/index.html"), "<p>Hello</p>").unwrap();
 
     let (code, output) = cargo_testimony(project, &["check"]);
-    assert_eq!(code, 1);
-    assert!(output.contains("was edited by hand"), "{output}");
+    assert_eq!(code, 0, "{output}");
+    assert!(output.contains("edited by hand"), "{output}");
+    assert!(output.contains("are up to date"), "{output}");
+
+    std::fs::remove_dir_all(recordings(project)).unwrap();
+    record(&recordings(project), json!({ "id": 7, "title": "Dune" }));
+    let (code, output) = cargo_testimony(project, &["check"]);
+    assert_eq!(code, 1, "{output}");
+    assert!(output.contains("title"), "{output}");
 }
 
 #[test]

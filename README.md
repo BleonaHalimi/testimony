@@ -4,7 +4,7 @@ Your tests already know your API. Let them testify.
 
 ![Recording the tests, building the docs page, and the check failing after a field is renamed](assets/demo.gif)
 
-Testimony records the real requests and responses your [Laravel Rust](https://laravel.com/rust) app's tests make, and turns them into a docs page. Every example on the page is something your API actually returned, so the docs can't drift from the code: `cargo testimony check` fails CI when they do.
+Testimony records the real requests and responses your [Laravel Rust](https://laravel.com/rust) app's tests make, and turns them into a docs page. Every example on the page is something your API actually returned, and `cargo testimony check` fails CI when the API stops matching the docs: when an example changes, or a field appears in or goes from any recorded response.
 
 - Endpoints are grouped by their OpenAPI tag or their path, each with the success and error responses your tests saw. The menu can be searched (press `/`) and its groups folded, so a page with hundreds of endpoints is still easy to find your way around.
 - The page has a dark mode, which follows the reader's system until they switch it, and works on phones, where the menu stays at the top of the screen.
@@ -54,20 +54,22 @@ cargo testimony build --title "Bookshelf API" --base-url https://bookshelf.test
 
 Open `docs/api/index.html`. It's one file with no other assets, so you can host it anywhere. The title and base URL are remembered, so next time `cargo testimony build` is enough.
 
-**Before you publish the page, read it.** Testimony hides values by their names, such as `password`, `token`, `api_key` and the `Authorization` header. A secret in a field called something else, or personal data in a test fixture, would appear on the page.
+**Before you publish the page, read it.** Testimony hides values by their names, such as `password`, `token`, `api_key` and the `Authorization` header, tokens in URLs, and keys in well-known formats such as `sk_live_…` and `ghp_…`. A secret in a field called something else, or personal data in a test fixture, would appear on the page. A field called just `code` isn't hidden, because error and country codes are called that too: name a one-time code `otp` or `verification_code`. The rules are in [How it works](docs/how-it-works.md#2-hiding-secrets).
 
 ## Keep the docs up to date in CI
 
 Commit `docs/api`. Then have CI record the tests and check the docs still match:
 
 ```yaml
-- run: cargo install cargo-testimony
+- run: cargo install cargo-testimony --version 0.1.0 --locked
 - run: rm -rf target/testimony
 - run: cargo test
   env:
     TESTIMONY_RECORD: "1"
 - run: cargo testimony check
 ```
+
+Pin the version, as above, so a new release of `cargo-testimony` can't change what CI checks. After you upgrade it, run `cargo testimony build` and commit `docs/api`. A newer version may draw the page differently; until you rebuild, `check` warns that `index.html` doesn't match, but it still passes, because the API it shows is the same.
 
 When the API changes, the check fails and says how:
 
@@ -117,6 +119,8 @@ A request's body is recorded when it's JSON, a form (`application/x-www-form-url
 Recording never changes what your app does. Your handlers get the same body bytes, your tests get the same responses, and a request with an invalid JSON body reaches your app as it would without Testimony.
 
 For each endpoint and status code, the page shows one example. When tests produce several, the one kept is chosen by its content, not by which test ran first, so the page is the same however the tests are ordered. Strings are compared last, so a random value such as an order number changes only its own field, not which example is shown.
+
+The fields of the other recordings are kept too, so `check` notices a field that goes from any response, not only from the example shown. Their values and headers aren't kept: a value that changes only in a response that isn't the example goes unnoticed.
 
 Not yet handled:
 

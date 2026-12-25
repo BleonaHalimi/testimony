@@ -215,3 +215,117 @@ fn a_random_value_doesnt_choose_the_example() {
     assert_eq!(second["total"], 233_000);
     assert_eq!(first["status"], second["status"]);
 }
+
+/// Only one example is kept per status, but the fields every other recording had are kept too,
+/// so a field that goes from any response is noticed.
+#[test]
+fn the_fields_of_every_recording_are_kept() {
+    let short = get(
+        "/api/books",
+        "/api/books",
+        json!({ "data": [{ "id": 1 }], "next": null }),
+    );
+    let long = get(
+        "/api/books",
+        "/api/books",
+        json!({ "data": [{ "id": 1, "author": { "name": "Frank" } }, { "id": 2, "isbn": "1" }] }),
+    );
+    let examples = Examples::from_recordings(&[short.clone(), long.clone()]);
+    let endpoint = &examples.endpoints[0];
+    assert_eq!(endpoint.examples.len(), 1);
+    let other = &endpoint.other_fields[&200];
+    let own = testimony::Fields::of(&endpoint.examples[0]);
+    let all: std::collections::BTreeSet<&str> = own
+        .response
+        .iter()
+        .chain(&other.response)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        all,
+        [
+            "data",
+            "data[].author",
+            "data[].author.name",
+            "data[].id",
+            "data[].isbn",
+            "next"
+        ]
+        .into()
+    );
+    assert!(other.response.is_disjoint(&own.response));
+
+    // The fields come through the snapshot, also inside a `#[serde(flatten)]`, as
+    // `cargo testimony` writes it. Serde can't read a number from a key there.
+    let json = examples.to_json();
+    let read: Examples = serde_json::from_str(&json).unwrap();
+    assert_eq!(read, examples);
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Snapshot {
+        title: String,
+        #[serde(flatten)]
+        examples: Examples,
+    }
+    let snapshot = serde_json::to_string(&Snapshot {
+        title: "API".to_owned(),
+        examples: examples.clone(),
+    })
+    .unwrap();
+    assert!(snapshot.contains("\"200\""), "{snapshot}");
+    let read: Snapshot = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(read.examples, examples);
+
+    // The longer recording is the example, so `next` is only in the other. When it goes from
+    // there, the check says so.
+    assert!(other.response.contains("next"));
+    let mut shorter = short;
+    shorter.response.body = json!({ "data": [{ "id": 1 }] });
+    let after = Examples::from_recordings(&[shorter, long]);
+    let changes: Vec<String> = testimony::compare(&examples, &after)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        changes,
+        ["GET /api/books (200): the response field `next`, seen in another test, is gone"]
+    );
+}
+
+#[test]
+fn an_endpoint_with_one_recording_has_no_other_fields() {
+    let examples = Examples::from_recordings(&[book(1)]);
+    assert!(examples.endpoints[0].other_fields.is_empty());
+    assert!(!examples.to_json().contains("other_fields"));
+}
+
+/// Two tests that send the same request with a random reference, such as `TK-30VRKCB4`, and
+/// differ in a fixed field: the fixed field decides which is kept, not the random one.
+#[test]
+fn a_random_word_doesnt_choose_between_examples_of_the_same_shape() {
+    let webhook = |id: &str, reference: &str| {
+        let mut recording = get(
+            "/api/webhooks",
+            "/api/webhooks",
+            json!({ "message": "Invalid signature" }),
+        );
+        recording.method = "POST".to_owned();
+        recording.response.status = 401;
+        recording.request.body = Some(json!({ "client_reference": reference, "id": id }));
+        recording
+    };
+    let kept = |first: &str, second: &str| {
+        let examples = Examples::from_recordings(&[
+            webhook("evt_tenant", first),
+            webhook("evt_forged", second),
+        ]);
+        examples.endpoints[0].examples[0]
+            .request
+            .body
+            .as_ref()
+            .unwrap()["id"]
+            .clone()
+    };
+    // Whichever test got the larger random reference, the same one is kept.
+    assert_eq!(kept("TK-30VRKCB4", "TK-ZZZZZZZ9"), json!("evt_forged"));
+    assert_eq!(kept("TK-ZZZZZZZ9", "TK-30VRKCB4"), json!("evt_forged"));
+}

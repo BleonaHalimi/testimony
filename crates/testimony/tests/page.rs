@@ -60,6 +60,7 @@ fn page(attack: &str) -> String {
         description: Some(attack.to_owned()),
         group: Some(attack.to_owned()),
         examples: Vec::new(),
+        other_fields: Default::default(),
     });
     render(
         &examples,

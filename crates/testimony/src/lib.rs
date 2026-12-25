@@ -14,7 +14,7 @@ pub mod redact;
 pub mod samples;
 
 pub use compare::{Change, compare};
-pub use examples::{Endpoint, Examples, LoadError};
+pub use examples::{Endpoint, Examples, Fields, LoadError};
 pub use openapi::{Spec, SpecError};
 pub use page::{PageOptions, render};
 pub use recording::{BodyFormat, RecordedRequest, RecordedResponse, Recording};

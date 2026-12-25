@@ -82,18 +82,28 @@ Secrets are hidden twice: when a recording is saved, and again when it is loaded
 
 A value is hidden when **its name sounds secret**:
 
-- **Any part of the name** matches. A name that contains `password`, `secret`, `token`, `apikey`, `accesskey`, `privatekey`, `credential`, `cookie`, `session`, `csrf` or `xsrf` is hidden, so `access_token`, `refreshToken` and `client_secret` all are.
-- **The whole name** matches. Short words such as `key`, `otp`, `pin`, `cvc`, `cvv`, `ssn` and `signature` only count as the whole name, because as a part they'd match ordinary names (`otp` is in `footprint`).
+- **Any part of the name** matches. A name that contains `password`, `passwd`, `passphrase`, `secret`, `token`, `apikey`, `accesskey`, `privatekey`, `credential`, `cookie`, `session`, `sessid`, `csrf` or `xsrf` is hidden, so `access_token`, `refreshToken`, `client_secret` and `PHPSESSID` all are.
+- **The whole name** matches. These short words only count as the whole name, because as a part they'd match ordinary names (`otp` is in `footprint`, `pass` in `passenger`, `auth` in `author`): `key`, `otp`, `pin`, `cvc`, `cvv`, `ssn`, `signature`, `pwd`, `pass`, `jwt`, `auth`, `authorization`, `bearer`, `cardnumber`, `twofactorcode`, `recoverycode`, `recoverycodes` and `verificationcode`. Names are compared in lower case without `-` or `_`, so `card_number` and `twoFactorCode` count.
+- **A part of a bracketed or dotted name** matches as a whole name, so `user[pin]`, `card[cvc]` and `user.pin` are hidden.
+- **A query parameter's name is decoded first**, so `user%5Bpin%5D` and `to%6ben` are hidden.
 - **The header is a known secret**, or its name contains one. That means `Authorization`, `Proxy-Authorization` and `X-Api-Key`, any header with `auth` in its name, and any header with `signature` in its name (`X-Signature`, `Stripe-Signature`, `X-Hub-Signature-256`).
 
-A value is also hidden when **it looks like a credential**, whatever it's called. That covers `Bearer …`, `Basic …`, `Token …` and `Digest …` values, and JSON Web Tokens.
+Plain `code` isn't a secret name, because it would also hide error and country codes. A one-time code sent as `code` is saved; call it `otp` or `verification_code` to have it hidden.
+
+A value is also hidden when **it looks like a credential**, whatever it's called:
+
+- It starts with `Bearer `, `Basic `, `Token ` or `Digest `.
+- It holds a private key (`-----BEGIN … PRIVATE KEY`).
+- A word in it is a JSON Web Token, a Laravel Sanctum token (`1|` and 40 random characters), an AWS access key id, or a key with a well-known prefix: Stripe (`sk_live_`, `sk_test_`, `rk_live_`, `rk_test_`, `whsec_`), GitHub (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), GitLab (`glpat-`, `gldt-`, `glrt-`), Slack (`xoxb-`, `xoxp-`, `xapp-` and the like), Anthropic and OpenAI (`sk-ant-`, `sk-proj-`, `sk-`), npm (`npm_`), PyPI (`pypi-`), Google (`AIza`), SendGrid (`SG.`), Shopify, DigitalOcean, Hugging Face, Linear, Sentry, Postman, Square and Grafana. A prefix only counts when a key's length follows it and that part has a capital or a digit, so `sk_test_` alone, or a setting name such as `sk-a_long_name`, isn't hidden. The prefixes and lengths come from the default rules of the gitleaks secret scanner.
+
+**Secrets in URLs are hidden too.** A URL's query, and its fragment, where OAuth puts tokens, go through the same rules as a query string, wherever the URL is: in a JSON string such as `"reset_url"` or `"next": "/books?api_token=…"`, in a header such as `Location` or `Link`, or encoded inside another URL's query, such as `redirect=https%3A%2F%2F…%3Ftoken%3D…`. The URL keeps its address and its other parameters, so `https://a.test/reset?token=abc&page=2` becomes `https://a.test/reset?token=[hidden]&page=2`.
 
 Some values are kept even under a secret name, because they can't give a secret away:
 
 - `null`, `true` and `false`, so `has_password: true` stays.
 - Time fields such as `access_token_expires_at` and `tokenExpiresAt`.
 
-Hiding goes by name, not by value. A secret in a field with an ordinary name, or personal data in a test fixture, would still reach the page. The README tells users to read the page before publishing it.
+Hiding goes mostly by name. Apart from the formats above, a secret in a field with an ordinary name, or personal data in a test fixture, would still reach the page. The README tells users to read the page before publishing it.
 
 ### 3. Making recordings stable
 
@@ -106,17 +116,22 @@ A test suite run twice gives different IDs, UUIDs and times. Without normalising
 | ULIDs | Their shape, anywhere: 26 characters of Crockford base32 in one case, starting with 0 to 7 | `01kdwpvng00000000000000001`… in the same case. The first 10 characters encode the stable time. |
 | ISO 8601 dates | Their shape, anywhere | Noon on 1 January 2026 UTC, in the same format. Fractions of a second always become `.000000`. |
 | Unix timestamps | Field name: `*_at`, `expires`, `exp`, `iat`…, and a value from September 2001 on | `1767268800`, or the same in milliseconds for a 13-digit timestamp. A smaller number, such as `"expires": 3600`, is a duration and is kept. |
-| Volatile headers | Name: `Date`, `ETag`, `Last-Modified`, `Expires`, `Content-Length`, `X-Request-Id`… | Removed |
+| Volatile headers | Name: `Date`, `ETag`, `Last-Modified`, `Expires`, `Content-Length`, `X-Request-Id`, `X-RateLimit-Remaining`… | Removed. The requests left in a rate limit depend on what other tests sent at the same moment; `X-RateLimit-Limit` is kept. |
+| Signed URLs' expiry | A query parameter named like a time, such as `expires`, holding a Unix timestamp | The stable timestamp, in the request's query and in URLs inside bodies and `Location` |
 | Dates in headers | Their shape (`X-Timestamp`) | The stable date |
 | Reset times in headers | A `*-Reset` header holding a Unix timestamp | The stable timestamp. Seconds left, such as `30`, are kept. |
 
 The same rules apply in request and response bodies, in the request path (`/api/orders/7` becomes `/api/orders/1`), in query strings (`?category_id=01maf…`) and in `Location` headers.
+
+UUIDs and ULIDs are also found **inside a longer string**, so a slug such as `event-01maf…`, a reference such as `ord_67e55044-…`, or a URL that holds either gets the same stable key as the key alone. A key must stand apart from letters and digits on both sides, so part of a longer word isn't mistaken for one. This came from the ticketing app below, whose event slugs end in a ULID.
 
 ### 4. Picking one example per response
 
 Tests often call the same endpoint many times. The page shows **one example for each endpoint and status code**: one `200`, one `404`, one `422` and so on. Code: [examples.rs](../crates/testimony/src/examples.rs).
 
 The example kept is chosen **by content**, not by which test ran first. Each stable recording is written as JSON with its strings emptied, and the one that sorts first wins. Only when two are the same without their strings are they compared in full. Tests can run in any order, and the same recordings always give the same page.
+
+The other recordings aren't thrown away completely. **Every field they had** is saved with the example, by path such as `data[].author.name`, in the endpoint's `other_fields` in `testimony.json`. Only the fields the example doesn't have are saved there, so the file stays small. That lets `check` notice a field that goes from a response that isn't the example. Values and headers are only kept for the example.
 
 Strings are left out first because random values are nearly always strings. In the shop app below, three tests got a `200` from `GET /api/v1/orders/{order}`, each with a random order number. Compared in full, the random number decided which order was shown, so its status and total changed on every run too. Now only the number changes.
 
@@ -138,7 +153,7 @@ With `--openapi openapi.json`, Testimony reads an OpenAPI 3.0 or 3.1 document th
 | `testimony.json` | The snapshot: the title, the base URL and every chosen example. `check` compares against it. |
 | `index.html` | The page: one self-contained HTML file, with no other assets, which can be hosted anywhere. |
 
-For each endpoint, the page shows the recorded request and response for every status code. It also has code samples in curl, JavaScript and PHP that send the request again, as JSON, a form or an upload, as it was sent. A hidden value becomes a placeholder the reader fills in, such as `YOUR_TOKEN`, and so does a file to upload, such as `YOUR_COVER_FILE`. Code: [page.rs](../crates/testimony/src/page.rs) and [samples.rs](../crates/testimony/src/samples.rs).
+For each endpoint, the page shows the recorded request and response for every status code. It also has code samples in curl, JavaScript and PHP that send the request again, as JSON, a form or an upload, as it was sent. A hidden value becomes a placeholder the reader fills in, such as `YOUR_TOKEN`, and so does a file to upload, such as `YOUR_COVER_FILE`. The `Authorization` header keeps its scheme when its credentials are hidden, as `Basic [hidden]`, so each sample logs in the same way: with a token for `Bearer`, and with `YOUR_USERNAME` and `YOUR_PASSWORD` for `Basic` and `Digest` (`curl -u`, `btoa` in JavaScript, `withBasicAuth` in PHP). A `HEAD` request is sent with `curl -I`. Code: [page.rs](../crates/testimony/src/page.rs) and [samples.rs](../crates/testimony/src/samples.rs).
 
 The page is built to stay usable with hundreds of endpoints:
 
@@ -169,20 +184,22 @@ If the API changed on purpose, run `cargo testimony build` and commit docs/api.
 | A new or removed endpoint | `new endpoint` / `no longer in the docs` |
 | A new or removed status code | `new example` / `this response is no longer recorded` |
 | A field added, removed or renamed | Renamed means a field is gone and a new one holds the same value |
+| A field added to or gone from a response that isn't the example | `the response field data[].isbn, seen in another test, is gone` |
 | A value changed | `the response field data.title has a different value` |
 | A header added, removed or changed | Request or response, by name |
 | The request path changed | `the request path changed` |
 | The query string changed | `the query string changed` |
 | The summary, description or handler changed | Details changed |
 | The title or base URL changed | `the title is now …` |
-| `index.html` was edited by hand, or built by another version | Its own message |
 | `index.html` is missing | `docs/api/index.html is missing` |
 
 `check` exits with code 1 when anything differs. That's what fails CI.
 
+When only `index.html` differs, because it was edited by hand or built by another version of Testimony, `check` prints a warning and exits with 0. The API the page shows is the same, so upgrading Testimony doesn't fail CI. In GitHub Actions the warning shows on the run.
+
 ## Testing on real apps
 
-To see whether Testimony works outside its own demo app, it was tried on two public Laravel Rust 0.4 apps, and then on the official starter, on Laravel Rust 0.5. Both use SQLite, so they need no database server. Each was cloned next to the repo, in `../testimony-trials`, and given the local crates as path dependencies.
+To see whether Testimony works outside its own demo app, it was tried on two public Laravel Rust 0.4 apps and on the official starter, on Laravel Rust 0.5. Later, before the first release, it was tried on four more public apps found on GitHub: two with JSON APIs, and two web apps with no API, to check that the recorder breaks none of their tests. All but one use SQLite, so they need no database server. Each was cloned next to the repo, in `../testimony-trials`, and given the local crates as path dependencies.
 
 Each app went through the same steps:
 
@@ -219,6 +236,27 @@ The other two trials show Testimony works in established apps. The starter shows
 - The starter has one API route, `GET /api/version`, and its tests need Postgres. The harness switches it to SQLite and adds a small `/api/users` resource with tests: see [scripts/compatibility/fixtures/starter](../scripts/compatibility/fixtures/starter). Its fixed values avoid the starter's user factory, which makes up names with Faker.
 - 5 endpoints from 7 recordings, with `200`, `201` plus `Location`, `204`, `404` and `422`. The password the tests send never reached a recording. `check` passed on 3 fresh recordings out of 3, and reported `email` renamed to `email_address` on the `User` model.
 
+### l-howmun/ticketrs (event ticketing)
+
+- 10 endpoints from 157 recordings: orders, ticket holds, payment webhooks, QR check-in and signed download links, on Laravel Rust 0.5.
+- None of its 7 passwords and webhook secrets reached a recording. A renamed field was reported as `tier_name was renamed to ticket_tier`.
+- **Bugs found and fixed:**
+  - **Keys inside strings weren't normalised.** A ULID inside a URL or a reference, such as `ord_01J…`, changed on every run. UUIDs and ULIDs are now found inside strings, by shape.
+  - **Signed URLs changed on every run.** Laravel's signed URLs carry an `expires` time in their query string. Times in query strings are now normalised by name, like those in bodies.
+  - **The example changed when a random word did.** Two recordings of the same shape could swap places as the example, because a random code sorted before or after the other. Random-looking words no longer choose between examples of the same shape.
+  - **`X-RateLimit-Remaining` changed with the order the tests ran in.** It's now treated as volatile, like `Date`.
+- **Still failing:** ticket codes and order references come from `laravel::str::random`, and a ticket's QR payload is signed over its code. The harness lists them as known random values. That's in the "Not handled yet" list below.
+- One of its test files uses Unix file permissions and doesn't compile on Windows; the harness leaves it out there. It tests deploy scripts, not the API.
+
+### MythEclipse/hub (a portfolio with a health endpoint)
+
+- On Laravel Rust 0.4 with no database. 2 endpoints from 2 recordings. `check` passed on 3 fresh recordings out of 3. 4 of its tests fail with or without the recorder.
+
+### nige-n15/breakwater and chengkangzai/smarttt-demo (web apps with no API)
+
+- breakwater is a trading desk with 139 tests, on SQLite. smarttt-demo is a booking admin with 81 test files, on MySQL. Both have only web routes, so nothing is recorded: they show that the recorder stays out of the way. Neither app's tests broke with the recorder in place.
+- **What they found:** at first neither recorded anything, and nothing said why. `cargo testimony build` now says that only routes in the `api` group, with JSON or empty responses, are recorded.
+
 ## How it's tested
 
 Most of Testimony can be tested without an app, so most of the tests are in the core crate and run in a few seconds. A bug found on a real app becomes a test here, so it can't come back.
@@ -231,18 +269,20 @@ Most of Testimony can be tested without an app, so most of the tests are in the 
 | Comparing | Every kind of change `check` reports, on its own and all at once. | [testimony/tests/compare.rs](../crates/testimony/tests/compare.rs) |
 | OpenAPI | 3.0 and 3.1, servers with and without paths, `$ref`s, duplicates, YAML and Swagger 2.0 errors. | [testimony/tests/openapi.rs](../crates/testimony/tests/openapi.rs) |
 | The page | Script tags, event handlers and closing tags in every place the page shows API data: all of it is shown as text. | [testimony/tests/page.rs](../crates/testimony/tests/page.rs) |
-| Code samples | Each sample, for every method and with awkward text, is checked by `sh -n`, `node --check` and `php -l`. CI sets `TESTIMONY_SYNTAX_CHECK=1`, so a missing tool fails there rather than skipping. | [testimony/tests/samples.rs](../crates/testimony/tests/samples.rs) |
-| Properties | `proptest` generates recordings and checks that normalising and hiding are idempotent and deterministic, that normalising keeps the JSON's shape, that the examples don't depend on order, and that a snapshot reads back exactly. | [testimony/tests/properties.rs](../crates/testimony/tests/properties.rs) |
+| Code samples | Each sample, for every method, each way of logging in and with awkward text, is checked by `sh -n`, `node --check` and `php -l`. CI sets `TESTIMONY_SYNTAX_CHECK=1`, so a missing tool fails there rather than skipping. | [testimony/tests/samples.rs](../crates/testimony/tests/samples.rs) |
+| Properties | `proptest` generates recordings and checks that normalising and hiding are idempotent and deterministic, including for URLs inside URLs, that normalising keeps the JSON's shape, that the examples don't depend on order, that a snapshot reads back exactly, and that no request body makes the reader panic. | [testimony/tests/properties.rs](../crates/testimony/tests/properties.rs) |
 | The recorder | Every request is sent with recording on and with it off, and the client must get the same status, headers and body. Invalid JSON, exact body bytes, 200 concurrent requests. | [laravel-testimony/tests/preserves.rs](../crates/laravel-testimony/tests/preserves.rs) |
 | The commands | The real binary, on recordings in a temporary folder: every error message, and what `check` reports. | [cargo-testimony/tests/check.rs](../crates/cargo-testimony/tests/check.rs) |
 
-The property tests found one bug: `serde_json` doesn't read every float back exactly unless its `float_roundtrip` feature is on, so a response with an unusual float could make `check` fail on every run. The feature is now on.
+The tests cover 97% of the lines, measured with `cargo llvm-cov`. CI fails when that falls below 90%.
+
+The property tests found two bugs. `serde_json` doesn't read every float back exactly unless its `float_roundtrip` feature is on, so a response with an unusual float could make `check` fail on every run. The feature is now on. And a query value such as `?token%3D=` was read differently the second time it was hidden, so hiding twice changed it. Now a value is read the same way each time.
 
 ### Real apps, automatically
 
-[scripts/compatibility/run.sh](../scripts/compatibility/run.sh) repeats the real-app trials above, and the starter's, without any setup by hand. Each app is described by a short file in [scripts/compatibility/projects](../scripts/compatibility/projects): its repository, the commit it's pinned to, the secrets its tests use, and a field to rename. For each app the script clones it and adds the local `laravel-testimony`. It runs the app's tests once without recording and once with it, and fails if any test that passed without the recorder fails with it. Then it builds the docs, searches them for the secrets, records 3 more times and runs `check` after each, and then renames the field and expects `check` to report the rename.
+[scripts/compatibility/run.sh](../scripts/compatibility/run.sh) repeats the real-app trials above, and the starter's, without any setup by hand. Each app is described by a short file in [scripts/compatibility/projects](../scripts/compatibility/projects): its repository, the commit it's pinned to, the secrets its tests use, and a field to rename. It can also list known random values for `check` to leave out, and an app with no API can say so with `WEB_ONLY=1`; for one of those, the script only checks that the tests still pass and that nothing was recorded. For each app the script clones it and adds the local `laravel-testimony`. It runs the app's tests once without recording and once with it, and fails if any test that passed without the recorder fails with it. Then it builds the docs, searches them for the secrets, records 3 more times and runs `check` after each, and then renames the field and expects `check` to report the rename.
 
-The [Compatibility workflow](../.github/workflows/compatibility.yml) runs it on pull requests that change the crates, and every Monday. The Monday run also tries each app's latest commit, in a job that may fail without blocking anything.
+The [Compatibility workflow](../.github/workflows/compatibility.yml) runs it for all seven apps, starting the runner's MySQL for smarttt-demo, on pull requests that change the crates and every Monday. The Monday run also tries each app's latest commit, in a job that may fail without blocking anything.
 
 ## Performance
 
@@ -252,9 +292,9 @@ See [benchmarks.md](benchmarks.md). With 10,000 recordings for 2,000 endpoints, 
 
 - **Random values the app makes up**, such as a slug with a random suffix. Testimony can't tell them from a real change. Tests need fixed values for them for now. A later option could mark fields to ignore.
 - **Other bodies**: request bodies other than JSON, forms and uploads, and responses that aren't JSON, aren't recorded.
-- **One example per status**: when tests send different requests that get the same status, such as two kinds of `422`, the page shows only one of them.
+- **One example per status**: when tests send different requests that get the same status, such as two kinds of `422`, the page shows only one of them. `check` compares every field of every recording, but values and headers only in the example: a value that changes only in a response that isn't shown goes unnoticed.
 - **Other volatile values**: numeric IDs are only recognised by name, and dates only in ISO 8601.
-- **Secrets under ordinary names**: hiding goes by name, so a secret in a field with an ordinary name would reach the page.
+- **Secrets under ordinary names**: hiding goes mostly by name, so a secret in a field with an ordinary name would reach the page, unless it's in one of the known key formats.
 - **Very large APIs**: the page is one file, about 18 KiB per endpoint. At 2,000 endpoints it opens quickly but is a 35 MiB download; an API that large would want a page per group, which Testimony doesn't make yet.
 
 ## Where things are

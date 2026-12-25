@@ -72,6 +72,41 @@ fn segment() -> impl Strategy<Value = String> {
     ]
 }
 
+/// Text made of the pieces of URLs and queries, so nested and encoded URLs with secrets in
+/// them come up often.
+fn url_text() -> impl Strategy<Value = String> {
+    let pieces = vec![
+        "?",
+        "#",
+        "&",
+        "=",
+        "/",
+        "%3F",
+        "%3D",
+        "%26",
+        "%23",
+        "%25",
+        "%2",
+        "%5B",
+        "%5D",
+        "[",
+        "]",
+        "token",
+        "pin",
+        "page",
+        "https://a.test",
+        " ",
+        "\"",
+        "<",
+        ">",
+        "x",
+        "1",
+        "+",
+        "é",
+    ];
+    prop::collection::vec(prop::sample::select(pieces), 0..24).prop_map(|parts| parts.concat())
+}
+
 fn recording() -> impl Strategy<Value = Recording> {
     (
         prop::collection::vec(segment(), 1..5),
@@ -174,6 +209,34 @@ proptest! {
     fn hiding_is_idempotent(recording in recording()) {
         let once = recording.without_secrets();
         prop_assert_eq!(once.without_secrets(), once);
+    }
+
+    /// Any body, under any type, is read or set aside, never a panic.
+    #[test]
+    fn reading_a_body_never_panics(
+        parameters in "[a-z*=; \"\\\\'%0-9A-F-]{0,40}",
+        bytes in prop::collection::vec(any::<u8>(), 0..200),
+        text in "(--b|\r\n|Content-Disposition: form-data; |name=\"a\"|filename=\"x;y\"|filename\\*=UTF-8''%C3|:|\"|;|\\\\|x){0,30}",
+    ) {
+        for content_type in ["multipart/form-data; boundary=b", "application/x-www-form-urlencoded", "application/json"] {
+            let _ = testimony::body::read(Some(&format!("{content_type}; {parameters}")), &bytes);
+            let _ = testimony::body::read(Some(content_type), text.as_bytes());
+        }
+        let _ = testimony::body::read(Some(&parameters), &bytes);
+    }
+
+    /// Hiding the secrets in a URL, or in a URL inside a URL, twice is hiding them once.
+    #[test]
+    fn hiding_urls_is_idempotent(text in url_text()) {
+        let once = redact::query(&text);
+        prop_assert_eq!(redact::query(&once), once);
+        let once = redact::header("location", &text);
+        prop_assert_eq!(redact::header("location", &once), once);
+        let mut value = Value::String(text);
+        redact::json(&mut value);
+        let once = value.clone();
+        redact::json(&mut value);
+        prop_assert_eq!(value, once);
     }
 
     #[test]

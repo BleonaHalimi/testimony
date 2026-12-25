@@ -9,6 +9,27 @@ use testimony::{Examples, PageOptions, RecordedRequest, RecordedResponse, Record
 
 const JWT: &str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJDQU5BUlkifQ.CANARY-JWT-SIGNATURE";
 
+/// Keys in well-known formats, each with `CANARY` in it.
+fn keys() -> Vec<String> {
+    let body = |length: usize| format!("CANARY{}", "a1".repeat(length.div_ceil(2)));
+    vec![
+        format!("sk_live_{}", body(24)),
+        format!("sk_test_{}", body(24)),
+        format!("whsec_{}", body(32)),
+        format!("ghp_{}", body(36)),
+        format!("github_pat_{}", body(82)),
+        format!("glpat-{}", body(20)),
+        format!("xoxb-{}", body(40)),
+        format!("sk-ant-api03-{}", body(93)),
+        format!("sk-proj-{}", body(74)),
+        format!("npm_{}", body(36)),
+        format!("AIza{}", body(35)),
+        "AKIACANARY0123456789".to_owned(),
+        format!("1|{}", body(40)),
+        "-----BEGIN PRIVATE KEY-----\nCANARY\n-----END PRIVATE KEY-----".to_owned(),
+    ]
+}
+
 /// A login with a secret in every place one can be.
 fn login() -> Recording {
     Recording {
@@ -18,8 +39,17 @@ fn login() -> Recording {
         request: RecordedRequest {
             path: format!("/api/reset/{JWT}"),
             query: Some(
-                "page=2&api_token=CANARY-QUERY&client_secret=CANARY-QUERY-SECRET&q=Bearer%20CANARY-QUERY-BEARER"
-                    .to_owned(),
+                [
+                    "page=2",
+                    "api_token=CANARY-QUERY",
+                    "client_secret=CANARY-QUERY-SECRET",
+                    "q=Bearer%20CANARY-QUERY-BEARER",
+                    "redirect=https%3A%2F%2Fa.test%2F%3Ftoken%3DCANARY-QUERY-URL",
+                    "user%5Bpin%5D=CANARY-ENCODED-BRACKETS",
+                    "to%6ben=CANARY-ENCODED-NAME",
+                    "card[cvc]=CANARY-BRACKETS",
+                ]
+                .join("&"),
             ),
             headers: [
                 ("authorization", "Bearer CANARY-AUTHORIZATION"),
@@ -32,6 +62,7 @@ fn login() -> Recording {
                 ("x-hub-signature-256", "sha256=CANARY-HUB"),
                 ("x-trace", JWT),
                 ("x-forwarded-for", "Token CANARY-TOKEN-SCHEME"),
+                ("referer", "https://a.test/reset?token=CANARY-REFERER"),
                 ("accept", "application/json"),
             ]
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
@@ -51,6 +82,22 @@ fn login() -> Recording {
                 "value": "Bearer CANARY-BEARER-VALUE",
                 "data": JWT,
                 "list": ["ok", "Basic Q0FOQVJZ", JWT],
+                "pwd": "CANARY-PWD",
+                "pass": "CANARY-PASS",
+                "jwt": "CANARY-JWT-NAME",
+                "auth": "CANARY-AUTH",
+                "Authorization": "CANARY-AUTHORIZATION-FIELD",
+                "bearer": "CANARY-BEARER-NAME",
+                "card_number": "CANARY-CARD-NUMBER",
+                "twoFactorCode": "CANARY-2FA",
+                "recovery_code": "CANARY-RECOVERY-CODE",
+                "recovery_codes": ["CANARY-RECOVERY-1", "CANARY-RECOVERY-2"],
+                "verification_code": "CANARY-VERIFICATION",
+                "user[pin]": "CANARY-FORM-PIN",
+                "card[cvc]": "CANARY-FORM-CVC",
+                "PHPSESSID": "CANARY-PHP-SESSION",
+                "keys": keys(),
+                "message": format!("Your key is {}.", keys()[0]),
             })),
             body_format: Default::default(),
         },
@@ -61,6 +108,11 @@ fn login() -> Recording {
                 ("set-cookie", "laravel_session=CANARY-SET-COOKIE; HttpOnly"),
                 ("x-auth-token", "CANARY-RESPONSE-HEADER"),
                 ("www-authenticate", "Bearer realm=\"CANARY-REALM\""),
+                ("location", "https://a.test/cb?code=1&token=CANARY-LOCATION"),
+                (
+                    "link",
+                    "<https://a.test/books?page=2&api_token=CANARY-LINK>; rel=\"next\"",
+                ),
             ]
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .to_vec(),
@@ -75,6 +127,11 @@ fn login() -> Recording {
                 "session": { "id": "CANARY-SESSION" },
                 "credentials": [{ "id": 1, "secret": "CANARY-CREDENTIAL" }],
                 "user": { "id": 1, "email": "reader@example.com", "otp_enabled": false },
+                "reset_url": "https://a.test/reset?token=CANARY-URL&signature=CANARY-URL-SIGNATURE",
+                "next": "/x?api_token=CANARY-RELATIVE",
+                "callback": "https://a.test/cb#access_token=CANARY-FRAGMENT&token_type=bearer",
+                "login": "https://a.test/login?redirect=https%3A%2F%2Fa.test%2F%3Ftoken%3DCANARY-NESTED",
+                "docs": "See https://a.test/help?page=2#tokens for more.",
             }),
         },
     }
@@ -127,7 +184,54 @@ fn hiding_keeps_what_cant_be_secret() {
     assert_eq!(request["list"], json!(["ok", HIDDEN, HIDDEN]));
     assert_eq!(
         safe.request.query.as_deref(),
-        Some("page=2&api_token=[hidden]&client_secret=[hidden]&q=[hidden]")
+        Some(
+            [
+                "page=2",
+                "api_token=[hidden]",
+                "client_secret=[hidden]",
+                "q=[hidden]",
+                "redirect=https%3A%2F%2Fa.test%2F%3Ftoken%3D[hidden]",
+                "user%5Bpin%5D=[hidden]",
+                "to%6ben=[hidden]",
+                "card[cvc]=[hidden]",
+            ]
+            .join("&")
+            .as_str()
+        )
+    );
+
+    // A URL keeps its address and its other parameters: only the secrets go.
+    assert_eq!(
+        body["reset_url"],
+        "https://a.test/reset?token=[hidden]&signature=[hidden]"
+    );
+    assert_eq!(body["next"], "/x?api_token=[hidden]");
+    assert_eq!(
+        body["callback"],
+        "https://a.test/cb#access_token=[hidden]&token_type=[hidden]"
+    );
+    assert_eq!(
+        body["login"],
+        "https://a.test/login?redirect=https%3A%2F%2Fa.test%2F%3Ftoken%3D[hidden]"
+    );
+    assert_eq!(
+        body["docs"],
+        "See https://a.test/help?page=2#tokens for more."
+    );
+    let header = |name: &str| {
+        safe.response
+            .headers
+            .iter()
+            .find(|(header, _)| header == name)
+            .map(|(_, value)| value.as_str())
+    };
+    assert_eq!(
+        header("location"),
+        Some("https://a.test/cb?code=1&token=[hidden]")
+    );
+    assert_eq!(
+        header("link"),
+        Some("<https://a.test/books?page=2&api_token=[hidden]>; rel=\"next\"")
     );
     assert_eq!(safe.request.path, "/api/reset/[hidden]");
     let accept = safe
@@ -194,6 +298,23 @@ fn names_that_are_secret() {
         "ssn",
         "signature",
         "user[password]",
+        "pwd",
+        "pass",
+        "jwt",
+        "auth",
+        "Authorization",
+        "bearer",
+        "card_number",
+        "cardNumber",
+        "two_factor_code",
+        "recovery_code",
+        "recovery_codes",
+        "verificationCode",
+        "user[pin]",
+        "card[cvc]",
+        "user.pin",
+        "user[keys][key]",
+        "PHPSESSID",
     ] {
         assert!(redact::is_secret_name(name), "{name} should be secret");
     }
@@ -210,6 +331,15 @@ fn names_that_are_secret() {
         "keys_count",
         "signature_required_by",
         "description",
+        "code",
+        "country_code",
+        "error_code",
+        "passenger",
+        "bypass",
+        "author",
+        "auth_provider",
+        "user[name]",
+        "pins[]",
     ] {
         assert!(!redact::is_secret_name(name), "{name} shouldn't be secret");
     }
@@ -259,8 +389,17 @@ fn values_that_look_secret_whatever_their_name() {
         "Token abc",
         "Digest username=\"a\"",
         JWT,
+        &format!("token: {JWT}"),
     ] {
         assert!(redact::looks_secret(value), "{value} should look secret");
+    }
+    for key in keys() {
+        assert!(redact::looks_secret(&key), "{key} should look secret");
+        let sentence = format!("Use \"{key}\", then retry.");
+        assert!(
+            redact::looks_secret(&sentence),
+            "{sentence} should look secret"
+        );
     }
     for value in [
         "Bearer",
@@ -270,6 +409,16 @@ fn values_that_look_secret_whatever_their_name() {
         "Basically fine",
         "tokens are counted",
         "",
+        "sk_test_",
+        "sk-a_long_setting_name_that_is_only_lowercase",
+        "ghp_short1",
+        "AKIA",
+        "AKIAlowercase0123456",
+        "1|2",
+        "order 12|34",
+        "skip_this_step",
+        "SG.example",
+        "https://a.test/?page=2",
     ] {
         assert!(
             !redact::looks_secret(value),
@@ -289,6 +438,22 @@ fn query_parameters() {
         ("key", "key"),
         ("", ""),
         ("q=a=b", "q=a=b"),
+        ("user%5Bpin%5D=1234", "user%5Bpin%5D=[hidden]"),
+        (
+            "user[pin]=1234&user[name]=Ann",
+            "user[pin]=[hidden]&user[name]=Ann",
+        ),
+        ("to%6ben=abc", "to%6ben=[hidden]"),
+        ("pwd=x&code=404", "pwd=[hidden]&code=404"),
+        (
+            "redirect=https%3A%2F%2Fa.test%2F%3Ftoken%3Dabc%26page%3D2",
+            "redirect=https%3A%2F%2Fa.test%2F%3Ftoken%3D[hidden]%26page%3D2",
+        ),
+        (
+            "redirect=%2Fbooks%3Fpage%3D2",
+            "redirect=%2Fbooks%3Fpage%3D2",
+        ),
+        ("next=/x?api_token=abc", "next=/x?api_token=[hidden]"),
     ] {
         assert_eq!(redact::query(query), hidden, "{query}");
     }

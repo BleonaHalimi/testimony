@@ -37,26 +37,63 @@ pub fn read(content_type: Option<&str>, bytes: &[u8]) -> (BodyFormat, Option<Val
 }
 
 /// The type in lowercase, such as `multipart/form-data`, and its parameters, such as
-/// `boundary`, with their names in lowercase and quotes taken off their values.
+/// `boundary`, with their names in lowercase and quotes taken off their values. A `;` inside
+/// quotes is part of the value, as in `filename="a;b.png"`, and so is a quote after a `\`.
 fn media_type(content_type: &str) -> (String, Vec<(String, String)>) {
-    let mut parts = content_type.split(';');
-    let essence = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
-    let parameters = parts
-        .filter_map(|part| part.split_once('='))
-        .map(|(name, value)| {
-            (
-                name.trim().to_ascii_lowercase(),
-                unquote(value.trim()).to_owned(),
-            )
-        })
-        .collect();
-    (essence, parameters)
+    let (essence, mut rest) = content_type.split_once(';').unwrap_or((content_type, ""));
+    let mut parameters = Vec::new();
+    while !rest.is_empty() {
+        let (name, after) = match rest.find(['=', ';']) {
+            Some(at) if rest[at..].starts_with('=') => (&rest[..at], &rest[at + 1..]),
+            // A parameter with no value.
+            Some(at) => {
+                rest = &rest[at + 1..];
+                continue;
+            }
+            None => break,
+        };
+        let after = after.trim_start();
+        let (value, after) = if let Some(quoted) = after.strip_prefix('"') {
+            quoted_string(quoted)
+        } else {
+            let end = after.find(';').unwrap_or(after.len());
+            (after[..end].trim().to_owned(), &after[end..])
+        };
+        parameters.push((name.trim().to_ascii_lowercase(), value));
+        rest = after.split_once(';').map_or("", |(_, rest)| rest);
+    }
+    (essence.trim().to_ascii_lowercase(), parameters)
 }
 
-fn unquote(text: &str) -> &str {
-    text.strip_prefix('"')
-        .and_then(|text| text.strip_suffix('"'))
-        .unwrap_or(text)
+/// The text of a quoted string, which `text` starts just inside of, and what follows it. `\"`
+/// and `\\` are escapes; any other `\` is kept, because browsers send a Windows path as it is.
+fn quoted_string(text: &str) -> (String, &str) {
+    let mut value = String::new();
+    let mut characters = text.char_indices().peekable();
+    while let Some((at, character)) = characters.next() {
+        match character {
+            '"' => return (value, &text[at + 1..]),
+            '\\' if matches!(characters.peek(), Some((_, '"' | '\\'))) => {
+                if let Some((_, escaped)) = characters.next() {
+                    value.push(escaped);
+                }
+            }
+            character => value.push(character),
+        }
+    }
+    // No closing quote: the rest is the value.
+    (value, "")
+}
+
+/// A `filename*` value, as RFC 5987 writes it: `UTF-8''` and the name percent-encoded.
+fn extended_value(value: &str) -> Option<String> {
+    let mut parts = value.splitn(3, '\'');
+    let charset = parts.next()?;
+    let _language = parts.next()?;
+    let encoded = parts.next()?;
+    let is_utf8 = charset.eq_ignore_ascii_case("utf-8");
+    (is_utf8 || charset.eq_ignore_ascii_case("us-ascii"))
+        .then(|| decode(encoded.replace('+', "%2B").as_bytes()))
 }
 
 /// A form's fields, in the order they were sent. A name sent more than once, such as `tags[]`,
@@ -132,13 +169,17 @@ fn multipart(bytes: &[u8], boundary: &str) -> Option<Value> {
             match header.trim().to_ascii_lowercase().as_str() {
                 "content-disposition" => {
                     let (_, parameters) = media_type(value);
+                    let mut extended = None;
                     for (parameter, value) in parameters {
                         match parameter.as_str() {
                             "name" => name = Some(value),
                             "filename" => filename = Some(value),
+                            "filename*" => extended = extended_value(&value),
                             _ => {}
                         }
                     }
+                    // `filename*` can hold any character, so it's the better name when sent.
+                    filename = extended.or(filename);
                 }
                 "content-type" => content_type = Some(value.trim().to_owned()),
                 _ => {}
@@ -294,6 +335,68 @@ mod tests {
                         { "filename": "b.txt", "content_type": "application/octet-stream", "size": 2 },
                     ],
                 }))
+            )
+        );
+    }
+
+    /// A `;` or an escaped quote inside a quoted file name is part of the name.
+    #[test]
+    fn file_names_with_semicolons_quotes_and_other_characters() {
+        let upload = |disposition: &str| {
+            let body = format!(
+                "--b\r\nContent-Disposition: form-data; {disposition}\r\n\r\nab\r\n--b--\r\n"
+            );
+            let (format, fields) = read(Some("multipart/form-data; boundary=b"), body.as_bytes());
+            assert_eq!(format, BodyFormat::Multipart, "{disposition}");
+            fields.unwrap()["cover"]["filename"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        for (disposition, filename) in [
+            (r#"name="cover"; filename="a;b.png""#, "a;b.png"),
+            (
+                r#"name="cover"; filename="say \"hi\".png""#,
+                r#"say "hi".png"#,
+            ),
+            (
+                r#"name="cover"; filename="C:\photos\a.png""#,
+                r"C:\photos\a.png",
+            ),
+            (
+                r#"name="cover"; filename="back\\slash.png""#,
+                r"back\slash.png",
+            ),
+            (r#"name="cover"; filename="a=b; c.png"; x=1"#, "a=b; c.png"),
+            ("name=cover; filename=plain.png", "plain.png"),
+            (
+                r#"name="cover"; filename="fallback.png"; filename*=UTF-8''caf%C3%A9%3B.png"#,
+                "café;.png",
+            ),
+            (r#"name="cover"; filename="unclosed.png"#, "unclosed.png"),
+        ] {
+            assert_eq!(upload(disposition), filename, "{disposition}");
+        }
+    }
+
+    #[test]
+    fn media_types_and_their_parameters() {
+        assert_eq!(
+            media_type(r#"Multipart/Form-Data; Boundary="a;b"; charset=utf-8"#),
+            (
+                "multipart/form-data".to_owned(),
+                vec![
+                    ("boundary".to_owned(), "a;b".to_owned()),
+                    ("charset".to_owned(), "utf-8".to_owned())
+                ]
+            )
+        );
+        assert_eq!(media_type("text/plain"), ("text/plain".to_owned(), vec![]));
+        assert_eq!(
+            media_type("text/plain; flag; a = 1 ;"),
+            (
+                "text/plain".to_owned(),
+                vec![("a".to_owned(), "1".to_owned())]
             )
         );
     }

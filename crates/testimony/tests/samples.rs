@@ -42,6 +42,18 @@ fn requests() -> Vec<Recording> {
         }));
         all.push(recording.clone());
 
+        // Each way of logging in, as the recorder saves it.
+        for auth in [
+            "Bearer [hidden]",
+            "Basic [hidden]",
+            "Digest [hidden]",
+            "HMAC-SHA256 [hidden]",
+        ] {
+            let mut with_auth = recording.clone();
+            with_auth.request.headers[2].1 = auth.to_owned();
+            all.push(with_auth);
+        }
+
         recording.response.body = serde_json::Value::Null;
         recording.request.body = Some(json!([]));
         all.push(recording.clone());

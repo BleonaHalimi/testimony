@@ -26,8 +26,10 @@ const ULID_TIME: &str = "01KDWPVNG0";
 /// The 32 characters of Crockford base32, which ULIDs are written in.
 const CROCKFORD: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-/// Headers whose values change on every run. They tell a reader nothing about the API.
-const VOLATILE_HEADERS: [&str; 9] = [
+/// Headers whose values change on every run. They tell a reader nothing about the API. The
+/// requests left in a rate limit depend on what other tests sent at the same moment, as tests
+/// run in parallel; the limit itself is kept.
+const VOLATILE_HEADERS: [&str; 11] = [
     "date",
     "etag",
     "last-modified",
@@ -37,6 +39,8 @@ const VOLATILE_HEADERS: [&str; 9] = [
     "request-id",
     "x-runtime",
     "server-timing",
+    "x-ratelimit-remaining",
+    "ratelimit-remaining",
 ];
 
 /// A stable copy of a recording.
@@ -101,6 +105,50 @@ impl Ids {
         } else {
             None
         }
+    }
+
+    /// The text with every UUID and ULID in it made stable, such as the ULID in a slug like
+    /// `event-01kdwpvng0…`, or `None` when it holds none. Each must stand apart from letters and
+    /// digits on both sides, so part of a longer word isn't taken for one.
+    fn keys_in(&mut self, text: &str) -> Option<String> {
+        let bytes = text.as_bytes();
+        let apart = |at: usize| at >= bytes.len() || !bytes[at].is_ascii_alphanumeric();
+        let mut stable = String::with_capacity(text.len());
+        let (mut copied, mut at) = (0, 0);
+        while at < bytes.len() {
+            let starts_apart = at == 0 || !bytes[at - 1].is_ascii_alphanumeric();
+            let found = starts_apart
+                .then(|| {
+                    [36, 26].into_iter().find_map(|length| {
+                        let candidate = text.get(at..at + length)?;
+                        let is_key = if length == 36 {
+                            is_uuid(candidate)
+                        } else {
+                            is_ulid(candidate)
+                        };
+                        (is_key && apart(at + length)).then_some((length, candidate))
+                    })
+                })
+                .flatten();
+            match found {
+                Some((length, candidate)) => {
+                    stable.push_str(&text[copied..at]);
+                    stable.push_str(&self.key(candidate).unwrap_or_default());
+                    at += length;
+                    copied = at;
+                }
+                None => at += 1,
+            }
+        }
+        (copied > 0).then(|| {
+            stable.push_str(&text[copied..]);
+            stable
+        })
+    }
+
+    /// The stable form of a whole key, or of the keys inside the text.
+    fn key_or_keys_in(&mut self, text: &str) -> Option<String> {
+        self.key(text).or_else(|| self.keys_in(text))
     }
 }
 
@@ -191,7 +239,26 @@ fn string(text: &str, is_id: bool, ids: &mut Ids) -> Option<String> {
     if is_id && is_number(text) {
         return text.parse().ok().map(|id| ids.number(id).to_string());
     }
-    None
+    let keyed = ids.keys_in(text);
+    let current = keyed.as_deref().unwrap_or(text);
+    url_query(current, ids).or(keyed)
+}
+
+/// A URL with its query made stable as a request's query is, such as a signed URL's `expires`,
+/// or `None` when it has no query or nothing in it changes.
+fn url_query(text: &str, ids: &mut Ids) -> Option<String> {
+    let (address, rest) = text.split_once('?')?;
+    let (part, fragment) = rest
+        .split_once('#')
+        .map_or((rest, None), |(part, fragment)| (part, Some(fragment)));
+    if !part.contains('=') {
+        return None;
+    }
+    let stable = query(part, ids);
+    (stable != part).then(|| match fragment {
+        Some(fragment) => format!("{address}?{stable}#{fragment}"),
+        None => format!("{address}?{stable}"),
+    })
 }
 
 fn is_number(text: &str) -> bool {
@@ -299,7 +366,7 @@ fn path(path: &str, pattern: &str, ids: &mut Ids) -> String {
         .enumerate()
         .map(|(index, segment)| {
             let is_param = aligned && pattern[index].starts_with('{');
-            if let Some(key) = ids.key(segment) {
+            if let Some(key) = ids.key_or_keys_in(segment) {
                 key
             } else if is_param && is_number(segment) {
                 segment
@@ -324,6 +391,13 @@ fn query(query: &str, ids: &mut Ids) -> String {
             };
             // `tag_ids[]=7` names its IDs the way a JSON array does.
             let is_id = is_id_name(name.trim_end_matches("[]"));
+            // A signed URL's `expires` is a Unix timestamp.
+            if is_time_name(name)
+                && is_number(value)
+                && let Some(timestamp) = value.parse().ok().filter(|time| is_timestamp(*time))
+            {
+                return format!("{name}={}", stable_timestamp(timestamp));
+            }
             match string(value, is_id, ids) {
                 Some(stable) => format!("{name}={stable}"),
                 None => pair.to_owned(),
@@ -365,11 +439,18 @@ fn header_value(name: &str, value: &str) -> String {
     }
 }
 
-/// A `Location` URL with numeric, UUID and ULID path segments made stable.
+/// A `Location` URL with numeric, UUID and ULID path segments made stable, and its query made
+/// stable as a request's query is.
 fn location(url: &str, ids: &mut Ids) -> String {
-    url.split('/')
+    let url = url_query(url, ids).unwrap_or_else(|| url.to_owned());
+    let (path, rest) = match url.find(['?', '#']) {
+        Some(at) => url.split_at(at),
+        None => (url.as_str(), ""),
+    };
+    let path = path
+        .split('/')
         .map(|segment| {
-            if let Some(key) = ids.key(segment) {
+            if let Some(key) = ids.key_or_keys_in(segment) {
                 key
             } else if is_number(segment) {
                 segment
@@ -380,7 +461,8 @@ fn location(url: &str, ids: &mut Ids) -> String {
             }
         })
         .collect::<Vec<_>>()
-        .join("/")
+        .join("/");
+    format!("{path}{rest}")
 }
 
 #[cfg(test)]
@@ -580,7 +662,9 @@ mod tests {
             ("X-Timestamp", "2026-12-22T18:31:42+00:00"),
             ("X-RateLimit-Reset", "1797964290"),
             ("RateLimit-Reset", "30"),
-            ("X-RateLimit-Remaining", "1797964290"),
+            ("X-RateLimit-Limit", "60"),
+            ("X-RateLimit-Remaining", "57"),
+            ("RateLimit-Remaining", "57"),
             ("Retry-After", "6"),
         ]
         .map(|(name, value)| (name.to_owned(), value.to_owned()));
@@ -590,13 +674,75 @@ mod tests {
             .collect();
         assert_eq!(
             stable,
-            [
-                "2026-01-01T12:00:00+00:00",
-                "1767268800",
-                "30",
-                "1797964290",
-                "6"
-            ]
+            ["2026-01-01T12:00:00+00:00", "1767268800", "30", "60", "6"]
+        );
+    }
+
+    /// Laravel's signed URLs carry an `expires` timestamp, in the request's query and in URLs
+    /// the API returns.
+    #[test]
+    fn signed_url_expiry_times() {
+        let mut ids = Ids::default();
+        assert_eq!(
+            query("expires=1798319748&signature=[hidden]&page=2", &mut ids),
+            format!("expires={TIMESTAMP}&signature=[hidden]&page=2")
+        );
+        assert_eq!(query("expires=3600", &mut ids), "expires=3600");
+        assert_eq!(
+            string(
+                "https://a.test/orders/7?expires=1798319748&user_id=42#top",
+                false,
+                &mut ids
+            ),
+            Some(format!(
+                "https://a.test/orders/7?expires={TIMESTAMP}&user_id=1#top"
+            ))
+        );
+        assert_eq!(
+            string("https://a.test/orders?page=2", false, &mut ids),
+            None
+        );
+        assert_eq!(
+            location("/orders/9?expires=1798319748", &mut ids),
+            format!("/orders/2?expires={TIMESTAMP}")
+        );
+    }
+
+    /// A slug or reference with a ULID or UUID inside is as random as the key itself.
+    #[test]
+    fn keys_inside_strings() {
+        let ulid = "01kdwpvng0a1b2c3d4e5f6g7h8";
+        let uuid = "67e55044-10b1-426f-9247-bb680e5fe0c8";
+        let mut ids = Ids::default();
+        let slug = ids.keys_in(&format!("event-{ulid}")).unwrap();
+        assert_eq!(
+            slug,
+            format!(
+                "event-{}",
+                ULID_TIME.to_ascii_lowercase() + "0000000000000001"
+            )
+        );
+        // The same key is given the same stable value wherever it is.
+        assert_eq!(ids.key(ulid).unwrap(), slug["event-".len()..]);
+        assert_eq!(
+            ids.keys_in(&format!(
+                "https://a.test/e/event-{ulid}/orders?o=ord_{uuid}"
+            ))
+            .unwrap(),
+            format!("https://a.test/e/{slug}/orders?o=ord_00000000-0000-4000-8000-000000000001")
+        );
+        for text in [
+            format!("x{ulid}"),
+            format!("{ulid}9"),
+            "plain words".to_owned(),
+            "café-01kdwpvng0".to_owned(),
+            String::new(),
+        ] {
+            assert_eq!(ids.keys_in(&text), None, "{text}");
+        }
+        assert_eq!(
+            ids.keys_in(&format!("é-{ulid}-é")).unwrap(),
+            format!("é-{slug}-é").replace("event-", "")
         );
     }
 

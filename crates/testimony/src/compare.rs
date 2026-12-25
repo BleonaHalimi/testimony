@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde_json::Value;
 
-use crate::examples::{Endpoint, Examples};
+use crate::examples::{Endpoint, Examples, Fields};
 use crate::recording::{BodyFormat, Recording};
 
 /// One difference between the old examples and the new.
@@ -31,6 +31,10 @@ pub enum ChangeKind {
     FieldAdded(Part, String),
     FieldRemoved(Part, String),
     FieldRenamed(Part, String, String),
+    /// A field the example doesn't have but another recording of the same status did, by its
+    /// path such as `data[].title`.
+    OtherFieldAdded(Part, String),
+    OtherFieldRemoved(Part, String),
     ValueChanged(Part, String),
     HeaderAdded(Part, String),
     HeaderRemoved(Part, String),
@@ -81,6 +85,20 @@ impl fmt::Display for Change {
                 write!(
                     f,
                     "the {} field `{old}` was renamed to `{new}`",
+                    part.word()
+                )
+            }
+            ChangeKind::OtherFieldAdded(part, path) => {
+                write!(
+                    f,
+                    "the {} in another test has a new field `{path}`",
+                    part.word()
+                )
+            }
+            ChangeKind::OtherFieldRemoved(part, path) => {
+                write!(
+                    f,
+                    "the {} field `{path}`, seen in another test, is gone",
                     part.word()
                 )
             }
@@ -173,6 +191,7 @@ pub fn compare(old: &Examples, new: &Examples) -> Vec<Change> {
                 if details(before) != details(after) {
                     changes.push(change(None, ChangeKind::DetailsChanged));
                 }
+                let (before_fields, after_fields) = (&before.other_fields, &after.other_fields);
                 let by_status = |endpoint: &Endpoint| -> BTreeMap<u16, Recording> {
                     endpoint
                         .examples
@@ -192,7 +211,11 @@ pub fn compare(old: &Examples, new: &Examples) -> Vec<Change> {
                             changes.push(change(Some(status), ChangeKind::ExampleAdded));
                         }
                         (Some(before), Some(after)) => {
-                            for kind in example_changes(before, after) {
+                            let other = other_field_changes(
+                                (before, before_fields.get(&status)),
+                                (after, after_fields.get(&status)),
+                            );
+                            for kind in example_changes(before, after).into_iter().chain(other) {
                                 changes.push(change(Some(status), kind));
                             }
                         }
@@ -247,6 +270,50 @@ fn example_changes(before: &Recording, after: &Recording) -> Vec<ChangeKind> {
         &after.response.body,
         &mut changes,
     );
+    changes
+}
+
+/// The fields other recordings had that came or went. A field the example itself has, or had,
+/// is left to [`example_changes`], so no change is reported twice.
+fn other_field_changes(
+    (before, before_other): (&Recording, Option<&Fields>),
+    (after, after_other): (&Recording, Option<&Fields>),
+) -> Vec<ChangeKind> {
+    let (before_own, after_own) = (Fields::of(before), Fields::of(after));
+    let all = |own: &Fields, other: Option<&Fields>| {
+        let mut all = own.clone();
+        if let Some(other) = other {
+            all.request.extend(other.request.iter().cloned());
+            all.response.extend(other.response.iter().cloned());
+        }
+        all
+    };
+    let (before_all, after_all) = (all(&before_own, before_other), all(&after_own, after_other));
+
+    let mut changes = Vec::new();
+    for (part, old, new, old_own, new_own) in [
+        (
+            Part::Request,
+            &before_all.request,
+            &after_all.request,
+            &before_own.request,
+            &after_own.request,
+        ),
+        (
+            Part::Response,
+            &before_all.response,
+            &after_all.response,
+            &before_own.response,
+            &after_own.response,
+        ),
+    ] {
+        for path in old.difference(new).filter(|path| !old_own.contains(*path)) {
+            changes.push(ChangeKind::OtherFieldRemoved(part, path.clone()));
+        }
+        for path in new.difference(old).filter(|path| !new_own.contains(*path)) {
+            changes.push(ChangeKind::OtherFieldAdded(part, path.clone()));
+        }
+    }
     changes
 }
 
@@ -371,6 +438,7 @@ mod tests {
                 summary: None,
                 description: None,
                 group: None,
+                other_fields: Default::default(),
                 examples: vec![Recording {
                     method: "GET".to_owned(),
                     uri: "/api/books/{book}".to_owned(),
@@ -431,6 +499,36 @@ mod tests {
                 "GET /api/books/{book} (200): the response has a new field `year`",
             ]
         );
+    }
+
+    /// Only one example is kept, so a field another test saw is compared by its path.
+    #[test]
+    fn fields_other_tests_saw() {
+        let fields = |paths: &[&str]| Fields {
+            request: std::collections::BTreeSet::new(),
+            response: paths.iter().map(|path| (*path).to_owned()).collect(),
+        };
+        let mut old = examples(json!({ "id": 1 }));
+        old.endpoints[0]
+            .other_fields
+            .insert(200, fields(&["author", "author.name", "tags"]));
+        let mut new = examples(json!({ "id": 1, "tags": [] }));
+        new.endpoints[0]
+            .other_fields
+            .insert(200, fields(&["author", "author.full_name"]));
+        let found: Vec<String> = compare(&old, &new)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "GET /api/books/{book} (200): the response has a new field `tags`",
+                "GET /api/books/{book} (200): the response field `author.name`, seen in another test, is gone",
+                "GET /api/books/{book} (200): the response in another test has a new field `author.full_name`",
+            ]
+        );
+        assert!(compare(&new, &new).is_empty());
     }
 
     #[test]

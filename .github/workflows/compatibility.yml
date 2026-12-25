@@ -29,19 +29,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [starter, rewind, ddd-boilerplate]
+        project: [starter, rewind, ddd-boilerplate, ticketrs, hub, breakwater, smarttt]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             .
             target/compatibility/${{ matrix.project }}
+      # Ubuntu runners come with MySQL installed but stopped, as root with the password root.
+      - if: matrix.project == 'smarttt'
+        run: |
+          sudo systemctl start mysql.service
+          echo "MYSQL_URL=mysql://root:root@127.0.0.1:3306" >>"$GITHUB_ENV"
       - run: scripts/compatibility/run.sh ${{ matrix.project }}
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.project }}-pinned
           path: |
@@ -56,21 +61,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [starter, rewind, ddd-boilerplate]
+        project: [starter, rewind, ddd-boilerplate, ticketrs, hub, breakwater, smarttt]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             .
             target/compatibility/${{ matrix.project }}
+      # Ubuntu runners come with MySQL installed but stopped, as root with the password root.
+      - if: matrix.project == 'smarttt'
+        run: |
+          sudo systemctl start mysql.service
+          echo "MYSQL_URL=mysql://root:root@127.0.0.1:3306" >>"$GITHUB_ENV"
       - run: scripts/compatibility/run.sh ${{ matrix.project }}
         env:
           UPSTREAM: "1"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.project }}-upstream
           path: |

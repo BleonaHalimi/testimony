@@ -580,12 +580,13 @@ fn headers<'a>(headers: impl Iterator<Item = &'a (String, String)>) -> String {
     }
 }
 
+/// A header's value, with each hidden part, as in `Basic [hidden]` or `?token=[hidden]`, shown
+/// as hidden.
 fn value_or_hidden(value: &str) -> String {
-    if value == HIDDEN {
-        "<span class=\"hidden-value\">[hidden]</span>".to_owned()
-    } else {
-        text(value)
-    }
+    text(value).replace(
+        HIDDEN,
+        &format!("<span class=\"hidden-value\">{HIDDEN}</span>"),
+    )
 }
 
 /// The request's body, as it was sent: JSON, a form's fields, or an upload's fields and files.
@@ -1331,6 +1332,7 @@ mod tests {
             description: None,
             group: None,
             examples: vec![],
+            other_fields: Default::default(),
         };
         for (handler, uri, title) in [
             (
@@ -1369,6 +1371,7 @@ mod tests {
                 description: Some("Every author, newest first.\n\nPaged by 20.".to_owned()),
                 group: None,
                 examples: vec![],
+                other_fields: Default::default(),
             }],
         };
         let page = render(&examples, &PageOptions::default());
@@ -1397,6 +1400,7 @@ mod tests {
             description: None,
             group: group.map(str::to_owned),
             examples: vec![],
+            other_fields: Default::default(),
         }
     }
 

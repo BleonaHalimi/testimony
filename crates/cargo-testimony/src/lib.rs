@@ -3,7 +3,9 @@
 //! `build` turns the recordings of a `TESTIMONY_RECORD=1 cargo test` run into a docs folder:
 //! `index.html`, the page, and `testimony.json`, the stable examples it was built from. Commit
 //! the folder. `check` builds the same folder in memory and fails when it differs from the one
-//! committed, saying what changed, so CI catches docs that no longer match the API.
+//! committed, saying what changed, so CI catches docs that no longer match the API. A page that
+//! differs only in how it's drawn, because another version of Testimony built it or it was
+//! edited by hand, is a warning rather than a failure: the API it shows is the same.
 
 use std::fmt::Write as _;
 use std::io;
@@ -238,18 +240,31 @@ pub fn check(options: &Options) -> Outcome {
     }
     if page.is_none() {
         reasons.push(format!("{} is missing", page_path.display()));
-    } else if reasons.is_empty() && page.as_deref().map(lf) != Some(now.page()) {
-        reasons.push(format!(
-            "{} doesn't match {SNAPSHOT}; it was edited by hand or built by another version of Testimony",
-            page_path.display()
-        ));
     }
 
     if reasons.is_empty() {
-        return Outcome::ok(format!(
-            "The docs in {} are up to date.\n",
+        let mut output = String::new();
+        if page.as_deref().map(lf) != Some(now.page()) {
+            // GitHub Actions shows a line in this form as a warning on the run.
+            let prefix = if std::env::var_os("GITHUB_ACTIONS").is_some() {
+                "::warning::"
+            } else {
+                "warning: "
+            };
+            let _ = writeln!(
+                output,
+                "{prefix}{} doesn't match {SNAPSHOT}: it was edited by hand or built by another \
+                 version of Testimony. The API it shows is the same. Run `cargo testimony build` \
+                 to redraw it.",
+                page_path.display()
+            );
+        }
+        let _ = writeln!(
+            output,
+            "The docs in {} are up to date.",
             options.out.display()
-        ));
+        );
+        return Outcome::ok(output);
     }
     let mut output = format!(
         "The docs in {} are out of date. Since they were built:\n\n",
@@ -302,7 +317,9 @@ fn current(options: &Options) -> Result<Snapshot, String> {
 fn no_recordings(directory: &Path) -> String {
     format!(
         "there are no recordings in {}. Run `TESTIMONY_RECORD=1 cargo test` first, or pass \
-         --recordings with the folder your tests save to.",
+         --recordings with the folder your tests save to. Only requests to routes in the `api` \
+         group that get a JSON or empty response are recorded, so an app with only web routes \
+         has nothing to record.",
         directory.display()
     )
 }

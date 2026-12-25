@@ -158,7 +158,6 @@ fn malformed_uuids_and_ulids_are_kept() {
         "a": "67e55044-10b1-426f-9247-bb680e5fe0c",
         "b": "67e55044-10b1-426f-9247-bb680e5fe0cg",
         "c": "67e5504410b1426f9247bb680e5fe0c8",
-        "d": "{67e55044-10b1-426f-9247-bb680e5fe0c8}",
         "e": "01MAFGBH2F39276RN2PXR66DV",
         "f": "01MAFGBH2F39276RN2PXR66DVZZ",
         "g": "81MAFGBH2F39276RN2PXR66DVZ",
@@ -166,6 +165,29 @@ fn malformed_uuids_and_ulids_are_kept() {
         "i": "01mafgbh2f39276RN2PXR66DVZ",
     });
     assert_eq!(stable_body(body.clone()), body);
+}
+
+/// A key inside a longer string is as random as the key alone: a slug such as `event-01…`, a
+/// prefixed reference such as `ord_…`, a GUID in braces, or a URL that holds one.
+#[test]
+fn keys_inside_strings_are_made_stable() {
+    let body = json!({
+        "slug": "event-01mafgbh2f39276rn2pxr66dvz",
+        "reference": "ord_67e55044-10b1-426f-9247-bb680e5fe0c8",
+        "guid": "{67E55044-10B1-426F-9247-BB680E5FE0C8}",
+        "order_url": "https://tickets.test/events/event-01mafgbh2f39276rn2pxr66dvz/orders",
+        "word": "x01mafgbh2f39276rn2pxr66dvz",
+    });
+    assert_eq!(
+        stable_body(body),
+        json!({
+            "slug": "event-01kdwpvng00000000000000001",
+            "reference": "ord_00000000-0000-4000-8000-000000000001",
+            "guid": "{00000000-0000-4000-8000-000000000001}",
+            "order_url": "https://tickets.test/events/event-01kdwpvng00000000000000001/orders",
+            "word": "x01mafgbh2f39276rn2pxr66dvz",
+        })
+    );
 }
 
 #[test]

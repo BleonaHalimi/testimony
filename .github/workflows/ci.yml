@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # macOS runs weekly and by hand rather than on every push: GitHub's hosted macOS runners are
+  # often short, and a job no runner picks up is cancelled, which marks the run as failed.
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,7 +23,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+          && '["ubuntu-latest", "windows-latest", "macos-latest"]'
+          || '["ubuntu-latest", "windows-latest"]') }}
         include:
           # Ubuntu runners have sh, node and php, so the code samples are checked by each.
           - os: ubuntu-latest

@@ -1,6 +1,6 @@
 # Testimony
 
-[![crates.io](https://img.shields.io/crates/v/laravel-testimony.svg)](https://crates.io/crates/laravel-testimony) [![docs.rs](https://docs.rs/laravel-testimony/badge.svg)](https://docs.rs/laravel-testimony) [![CI](https://github.com/BleonaHalimi/testimony/actions/workflows/ci.yml/badge.svg)](https://github.com/BleonaHalimi/testimony/actions/workflows/ci.yml) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+[![crates.io](https://img.shields.io/crates/v/laravel-testimony.svg)](https://crates.io/crates/laravel-testimony) [![docs.rs](https://docs.rs/laravel-testimony/badge.svg)](https://docs.rs/laravel-testimony) [![CI](https://github.com/BleonaHalimi/testimony/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/BleonaHalimi/testimony/actions/workflows/ci.yml) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
 Your tests already know your API. Let them testify.
 

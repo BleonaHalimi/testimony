@@ -16,7 +16,7 @@ Testimony records the requests and responses a Laravel Rust app's tests make, tu
 
 ## Before you say a change is done
 
-Run these from the repository root. CI runs the same, on Linux, Windows and macOS.
+Run these from the repository root. CI runs the same, on Linux and Windows for every push, and on macOS weekly.
 
 ```shell
 cargo fmt --all

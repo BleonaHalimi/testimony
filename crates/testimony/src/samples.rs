@@ -272,7 +272,7 @@ pub fn curl(recording: &Recording, base_url: &str) -> String {
     let mut lines = vec![match call.method.as_str() {
         "GET" => format!("curl {}", shell_quote(&call.url)),
         "HEAD" => format!("curl -I {}", shell_quote(&call.url)),
-        method => format!("curl -X {method} {}", shell_quote(&call.url)),
+        method => format!("curl -X {} {}", shell_word(method), shell_quote(&call.url)),
     }];
     match &call.auth {
         Some(Auth::Basic) => lines.push(format!(
@@ -338,6 +338,16 @@ fn curl_file_name(name: &str) -> String {
         format!("\"{}\"", name.replace('\\', r"\\").replace('"', "\\\""))
     } else {
         name.to_owned()
+    }
+}
+
+/// A word for the shell as it is when it's only letters, as an HTTP method usually is, and quoted
+/// otherwise. A method may hold `|`, `&` or `$`, which the shell would act on.
+fn shell_word(text: &str) -> String {
+    if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        text.to_owned()
+    } else {
+        shell_quote(text)
     }
 }
 
@@ -734,6 +744,20 @@ mod tests {
     }
 
     /// `curl -X HEAD` waits for a body that never comes.
+    /// A method is a token that may hold `|`, `&` or `$`, so it's quoted unless it's only letters.
+    #[test]
+    fn a_method_the_shell_would_act_on_is_quoted() {
+        let mut recording = store();
+        recording.method = "PURGE".to_owned();
+        assert!(curl(&recording, URL).starts_with("curl -X PURGE 'https://"));
+        recording.method = "X|id&$HOME".to_owned();
+        assert!(
+            curl(&recording, URL).starts_with("curl -X 'X|ID&$HOME' 'https://"),
+            "{}",
+            curl(&recording, URL)
+        );
+    }
+
     #[test]
     fn a_head_request_uses_curl_i() {
         let mut recording = with_auth("Bearer [hidden]");

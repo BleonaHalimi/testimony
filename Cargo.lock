@@ -1991,6 +1991,7 @@ name = "laravel-testimony"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "http-body",
  "laravel-rust",
  "serde",
  "serde_json",
@@ -2929,6 +2930,7 @@ dependencies = [
 name = "testimony"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "proptest",
  "serde",
  "serde_json",

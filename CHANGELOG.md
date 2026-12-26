@@ -8,6 +8,7 @@ The first release. Testimony records the requests and responses a Laravel Rust a
 
 It works with Laravel Rust 0.4 and 0.5, and needs Rust 1.99 or later.
 
+- The recorder only records when `APP_ENV` is `testing` or `local`, so a deployed app never saves its users' traffic, even with `TESTIMONY_RECORD` set by mistake. It reads at most 10 MiB of a body (`MAX_BODY`): a larger request reaches the handler untouched, so the app's own body limits still apply, and a larger response isn't recorded.
 - Request bodies are recorded as JSON, forms or uploads. Of an upload, each file's name, type and size are kept, never its contents. A body of any other type is noted on the page with its type.
 - Code samples send a form or an upload the way it was sent: `--data-urlencode` and `-F` for curl, `URLSearchParams` and `FormData` for JavaScript, `asForm()` and `attach()` for PHP.
 - `check` reports when a request's body is sent another way, such as a form where it was JSON.

@@ -45,6 +45,10 @@ The provider reads two environment variables:
 - `TESTIMONY_RECORD` turns recording on. When it's off, the provider adds nothing, so it's safe to leave in production.
 - `TESTIMONY_PATH` says where recordings go. The default is `target/testimony`.
 
+It also checks `APP_ENV`, and records only when it's `testing`, which Laravel Rust sets for every test app, or `local`. In any other environment, including `production`, which is Laravel Rust's default when `APP_ENV` isn't set, it prints a warning and adds nothing. A deployed app's traffic holds its users' real data, so it must never be saved, even when `TESTIMONY_RECORD` is set by mistake.
+
+The middleware reads at most 10 MiB of a body (`MAX_BODY`). A request that says it's larger isn't read at all. One whose size isn't known up front, as an upload's often isn't, is read until it passes the limit; then the part already read is put back in front of the rest. Either way the handler gets the body exactly as it was sent, the app's own body limits still apply to it, and the recording notes that there was a body without keeping it. A response over the limit isn't recorded.
+
 When recording is on, the provider puts the `RecordTestimony` middleware at the front of the `api` middleware group. For every request to a route in that group, the middleware:
 
 1. Takes the route pattern (`/api/books/{book}`) and the handler's name, which only the router knows at this point.

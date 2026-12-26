@@ -68,7 +68,10 @@ jobs:
     environment: crates-io
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+        with:
+          persist-credentials: false
+      # The runner's own rustup, not a third-party action, in the one job that holds the token.
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo publish --workspace
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

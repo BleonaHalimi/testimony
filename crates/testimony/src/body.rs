@@ -218,13 +218,11 @@ fn line_break(bytes: &[u8]) -> Option<usize> {
     }
 }
 
-/// Where `needle` first appears in `haystack`, from `from` on.
+/// Where `needle` first appears in `haystack`, from `from` on. The search takes time in
+/// proportion to the haystack's length, whatever the needle, so a body crafted to match a long
+/// boundary almost everywhere can't make it slow.
 fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    haystack
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|at| at + from)
+    memchr::memmem::find(haystack.get(from..)?, needle).map(|at| at + from)
 }
 
 /// Add a field, turning a name sent more than once into an array of its values.
@@ -399,6 +397,23 @@ mod tests {
                 vec![("a".to_owned(), "1".to_owned())]
             )
         );
+    }
+
+    /// A boundary that the body nearly matches at every byte would make a naive search take
+    /// the body's length times the boundary's. This one would take minutes that way.
+    #[test]
+    fn a_body_crafted_against_its_boundary_is_read_quickly() {
+        let boundary = format!("{}b", "a".repeat(8_000));
+        let body = format!("--{boundary}\r\n\r\n{}", "a".repeat(4 * 1024 * 1024));
+        let started = std::time::Instant::now();
+        assert_eq!(
+            read(
+                Some(&format!("multipart/form-data; boundary={boundary}")),
+                body.as_bytes()
+            ),
+            (BodyFormat::Unrecorded, None)
+        );
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
     }
 
     #[test]

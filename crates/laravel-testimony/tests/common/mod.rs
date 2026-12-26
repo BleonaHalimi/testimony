@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use laravel::axum::body::{Body, Bytes};
 use laravel::foundation::ApplicationBuilder;
+use laravel::http::middleware::LimitBody;
 use laravel::http::{Json, Response, StatusCode};
 use laravel::routing::Params;
 use laravel::testing::prelude::*;
@@ -180,8 +181,12 @@ pub fn demo() -> ApplicationBuilder {
                 route.post("/login", login);
                 route.post("/authors", store_author);
                 route.post("/reset-password/{token}", reset_password);
-                route.post("/echo", echo);
-                route.post("/ping", ping);
+                route
+                    .post("/echo", echo)
+                    .middleware(LimitBody::megabytes(64));
+                route
+                    .post("/ping", ping)
+                    .middleware(LimitBody::megabytes(64));
                 route.get("/moved", moved);
                 route.get("/broken", broken);
                 route.get("/plain", plain);

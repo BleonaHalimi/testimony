@@ -15,6 +15,9 @@ categories = ["development-tools::testing", "web-programming::http-server"]
 laravel-rust = { version = ">=0.4, <0.6", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Already a dependency of axum, which Laravel Rust is built on: for putting back the part of a
+# body that was read before it turned out too large to record.
+http-body = "1"
 testimony = { version = "0.1.0", path = "../testimony" }
 
 [dev-dependencies]

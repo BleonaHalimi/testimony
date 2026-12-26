@@ -36,7 +36,7 @@ Application::configure()
     })
 ```
 
-It adds nothing to your app unless `TESTIMONY_RECORD` is set, so it's safe to leave in production.
+It adds nothing to your app unless `TESTIMONY_RECORD` is set, and it only records when `APP_ENV` is `testing`, as it is in tests, or `local`. So it's safe to leave in production: a deployed app never records, even with `TESTIMONY_RECORD` set by mistake.
 
 **3. Record your tests.** Your existing tests are enough; anything that calls a route in the `api` group is recorded.
 
@@ -108,7 +108,7 @@ Only JSON documents are read. Convert a YAML one to JSON first. Swagger 2.0 docu
 | `--title <text>` | the last build's, or "API reference" | The page title |
 | `--base-url <url>` | the last build's, or `https://api.example.com` | The address in code samples |
 
-The recorder reads two environment variables: `TESTIMONY_RECORD`, which turns recording on, and `TESTIMONY_PATH`, which changes where recordings go. A relative path starts at the directory the tests run in, which in a workspace is the package's own directory.
+The recorder reads two environment variables: `TESTIMONY_RECORD`, which turns recording on, and `TESTIMONY_PATH`, which changes where recordings go. A relative path starts at the directory the tests run in, which in a workspace is the package's own directory. It records only when `APP_ENV` is `testing` or `local`, and reads at most 10 MiB of a body: a larger request is passed on untouched with its body noted but not recorded, and a larger response isn't recorded.
 
 ## What gets recorded
 

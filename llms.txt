@@ -1,0 +1,37 @@
+# Testimony
+
+> Testimony records the real requests and responses a Laravel Rust app's tests make, and turns them into one self-contained API docs page. `cargo testimony check` fails CI when the API no longer matches the docs. It works with Laravel Rust 0.4 and 0.5 and needs Rust 1.99 or later. MIT licence.
+
+Setting it up in an app takes four steps:
+
+1. `cargo add laravel-testimony` and `cargo install cargo-testimony`.
+2. Register the recorder in `src/app.rs`: `Application::configure().with_providers(|providers| { providers.add(laravel_testimony::TestimonyServiceProvider); })`. It adds nothing unless `TESTIMONY_RECORD` is set, and only records when `APP_ENV` is `testing` or `local`, so it's safe to leave in production.
+3. Record the existing tests: `TESTIMONY_RECORD=1 cargo test` (PowerShell: `$env:TESTIMONY_RECORD=1; cargo test`). Recordings go to `target/testimony`. Only routes in the `api` group with JSON or empty responses are recorded.
+4. Build the page: `cargo testimony build --title "My API" --base-url https://api.example.com`. It writes `docs/api/index.html` and `docs/api/testimony.json`; commit both.
+
+In CI: `rm -rf target/testimony`, then `TESTIMONY_RECORD=1 cargo test`, then `cargo testimony check`. Pin the version with `cargo install cargo-testimony --version 0.1.0 --locked`.
+
+Things to tell a user:
+
+- Secrets are hidden by name (`password`, `token`, `api_key`, `Authorization`, cookies and similar) and by well-known formats (JWTs, `sk_live_…`, `ghp_…`). A secret in an ordinarily named field would reach the page, so read the page before publishing it.
+- Values the app makes up at random, such as a slug with a random suffix, change the docs on every run. Give them fixed values in tests.
+- `--openapi openapi.json` (OpenAPI 3, JSON only) adds summaries and tags, and lists endpoints no test calls.
+- When `check` fails because the API changed on purpose, run `cargo testimony build` and commit `docs/api`.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/BleonaHalimi/testimony/main/README.md): setup, CI, options, what gets recorded
+- [How it works](https://raw.githubusercontent.com/BleonaHalimi/testimony/main/docs/how-it-works.md): recording, hiding secrets, stable examples, the page, the check, and what isn't handled yet
+- [Changelog](https://raw.githubusercontent.com/BleonaHalimi/testimony/main/CHANGELOG.md): what changed in each version
+
+## Crates
+
+- [laravel-testimony](https://docs.rs/laravel-testimony): the recorder, a service provider and middleware for Laravel Rust
+- [cargo-testimony](https://crates.io/crates/cargo-testimony): the `build` and `check` commands
+- [testimony](https://docs.rs/testimony): the core, with no framework in it: the recording format, hiding secrets, the page and comparing versions
+
+## Optional
+
+- [Demo page](https://bleonahalimi.github.io/testimony/): built from the repository's demo app
+- [Benchmarks](https://raw.githubusercontent.com/BleonaHalimi/testimony/main/docs/benchmarks.md): speed and memory at up to 2,000 endpoints
+- [Contributing](https://raw.githubusercontent.com/BleonaHalimi/testimony/main/AGENTS.md): how to change Testimony itself

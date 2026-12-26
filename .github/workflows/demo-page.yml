@@ -24,6 +24,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Record the demo app and build its page
         run: cargo test -p laravel-testimony --test page
+      # At the site's root, where AI tools look for it.
+      - name: Add llms.txt
+        run: cp llms.txt crates/laravel-testimony/target/docs/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: crates/laravel-testimony/target/docs

@@ -138,6 +138,14 @@ Not yet handled:
 | [`laravel-testimony`](crates/laravel-testimony) | The recorder: a service provider and middleware for Laravel Rust |
 | [`cargo-testimony`](crates/cargo-testimony) | The `build` and `check` commands |
 
+## With a coding agent
+
+The [Testimony skill](https://github.com/BleonaHalimi/testimony-skill) teaches a coding agent, such as Claude Code, to set Testimony up in an app, write tests that make good examples, and fix a `check` that fails on every run without hiding real changes:
+
+```shell
+npx skills add BleonaHalimi/testimony-skill
+```
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).

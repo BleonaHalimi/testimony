@@ -33,5 +33,6 @@ Things to tell a user:
 ## Optional
 
 - [Demo page](https://bleonahalimi.github.io/testimony/): built from the repository's demo app
+- [Agent skill](https://github.com/BleonaHalimi/testimony-skill): set up Testimony and keep `check` stable, with `npx skills add BleonaHalimi/testimony-skill`
 - [Benchmarks](https://raw.githubusercontent.com/BleonaHalimi/testimony/main/docs/benchmarks.md): speed and memory at up to 2,000 endpoints
 - [Contributing](https://raw.githubusercontent.com/BleonaHalimi/testimony/main/AGENTS.md): how to change Testimony itself

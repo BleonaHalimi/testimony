@@ -118,7 +118,7 @@ A test suite run twice gives different IDs, UUIDs and times. Without normalising
 | Numeric IDs | Field name: `id`, `ids`, `*_id`, `*_ids`, `userId`, `uuid` | 1, 2, 3… in the order they first appear in the recording, so the same ID gets the same number |
 | UUIDs | Their shape, anywhere | `00000000-0000-4000-8000-000000000001`, `…002`… |
 | ULIDs | Their shape, anywhere: 26 characters of Crockford base32 in one case, starting with 0 to 7 | `01kdwpvng00000000000000001`… in the same case. The first 10 characters encode the stable time. |
-| ISO 8601 dates | Their shape, anywhere | Noon on 1 January 2026 UTC, in the same format. Fractions of a second always become `.000000`. |
+| ISO 8601 and SQL-style dates, such as `2026-12-22T09:41:07Z` or `2026-12-22 09:41:07`, with any time zone | Their shape, when they're the whole value | Noon on 1 January 2026 UTC, in the same format. Fractions of a second always become `.000000`. |
 | Unix timestamps | Field name: `*_at`, `expires`, `exp`, `iat`…, and a value from September 2001 on | `1767268800`, or the same in milliseconds for a 13-digit timestamp. A smaller number, such as `"expires": 3600`, is a duration and is kept. |
 | Volatile headers | Name: `Date`, `ETag`, `Last-Modified`, `Expires`, `Content-Length`, `X-Request-Id`, `X-RateLimit-Remaining`… | Removed. The requests left in a rate limit depend on what other tests sent at the same moment; `X-RateLimit-Limit` is kept. |
 | Signed URLs' expiry | A query parameter named like a time, such as `expires`, holding a Unix timestamp | The stable timestamp, in the request's query and in URLs inside bodies and `Location` |
@@ -297,7 +297,7 @@ See [benchmarks.md](benchmarks.md). With 10,000 recordings for 2,000 endpoints, 
 - **Random values the app makes up**, such as a slug with a random suffix. Testimony can't tell them from a real change. Tests need fixed values for them for now. A later option could mark fields to ignore.
 - **Other bodies**: request bodies other than JSON, forms and uploads, and responses that aren't JSON, aren't recorded.
 - **One example per status**: when tests send different requests that get the same status, such as two kinds of `422`, the page shows only one of them. `check` compares every field of every recording, but values and headers only in the example: a value that changes only in a response that isn't shown goes unnoticed.
-- **Other volatile values**: numeric IDs are only recognised by name, and dates only in ISO 8601.
+- **Other volatile values**: numeric IDs are only recognised by name, and dates only when they're the whole value and in ISO 8601 or SQL style. An HTTP-style date in a body (`Sat, 26 Dec 2026 00:47:40 GMT`) or a date in the middle of a sentence isn't made stable.
 - **Secrets under ordinary names**: hiding goes mostly by name, so a secret in a field with an ordinary name would reach the page, unless it's in one of the known key formats.
 - **Very large APIs**: the page is one file, about 18 KiB per endpoint. At 2,000 endpoints it opens quickly but is a 35 MiB download; an API that large would want a page per group, which Testimony doesn't make yet.
 

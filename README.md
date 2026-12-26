@@ -125,7 +125,7 @@ The fields of the other recordings are kept too, so `check` notices a field that
 Not yet handled:
 
 - Request bodies other than JSON, forms and uploads aren't recorded, and neither are responses that aren't JSON.
-- Numeric IDs are recognised by name (`id`, `*_id` and similar), UUIDs and ULIDs by their shape, and dates only in ISO 8601, so other volatile values can still change the docs between runs.
+- Numeric IDs are recognised by name (`id`, `*_id` and similar), UUIDs and ULIDs by their shape, Unix timestamps by name (`created_at`, `exp` and similar), and dates when a whole value is an ISO 8601 or SQL-style date, such as `2026-12-22T09:41:07Z` or `2026-12-22 09:41:07`, with any time zone. Other volatile values, such as an HTTP-style date (`Sat, 26 Dec 2026 00:47:40 GMT`) or a date in the middle of a sentence, can still change the docs between runs.
 - Values your app makes up at random, such as a slug with a random suffix or an order number from `laravel::str::random`, change the docs on every run. Give them fixed values in your tests.
 
 ## Crates
